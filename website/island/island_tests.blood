@@ -1,0 +1,168 @@
+namespace blood_notes_website.island
+
+priv fn host_key(segment: str) -> str { "${segment.len()}:${segment}" }
+
+test "init übernimmt die deutsche Sprach-Prop" {
+    let s = init(Props { german: true })
+    assert s.german
+}
+
+test "App wird als Blood-Notes-Island gemountet" {
+    let html = web.render_view<()> { v => v.mount(app()) }
+    assert html.contains("data-bw-island=\"blood_notes_website.island\"")
+}
+
+test "Demo-Präfix zählt Unicode-Zeichen statt Bytes" {
+    assert demo_prefix("äPFEL", 2) == "äP"
+    assert demo_prefix("A**B**", 3) == "A**"
+}
+
+test "Demo-Tippen und 320-ms-Pause wechseln die Zeile" {
+    let s = State { german: true, demo_started: true, demo_phase: 1u8, demo_line: 1u64, demo_char: 0u64 }
+    let n = std.text.char_count(demo_md(true, 1u64))
+    for _ in 0..n { demo_tick(mut s) }
+    assert s.demo_phase == 2u8
+    demo_settle(mut s)
+    assert s.demo_line == 2u64
+    assert s.demo_char == 0u64
+    assert s.demo_phase == 1u8
+}
+
+test "Reduced motion überspringt die Demo-Tippanimation" {
+    let s = State { demo_visible: true }
+    demo_reduced(mut s, true)
+    demo_visible(mut s, true)
+    assert s.demo_phase == 3u8
+}
+
+test "Demo-Listener startet nach Sichtbarkeit und Timer" {
+    let t = web.TestApp.new(app(), Props {})?
+    t.send(.Reduced(false))
+    t.send(.DemoVisible(true))
+    assert t.state().demo_phase == 1u8
+    t.tick("demo-0-0")
+    assert t.state().demo_char == 1u64
+}
+
+test "Demo-Listener endet die Zeile nach dem Settle-Timer" {
+    let t = web.TestApp.new(app(), Props {})?
+    t.send(.Reduced(false))
+    t.send(.DemoVisible(true))
+    let n = std.text.char_count(demo_md(false, 0u64))
+    for i in 0..n { t.tick("demo-0-${i}") }
+    assert t.state().demo_phase == 2u8
+    t.tick("demo-0-settle")
+    assert t.state().demo_line == 1u64
+}
+
+test "Demo zeigt während des Tippens Cursor und verbirgt Folgezeilen" {
+    let t = web.TestApp.new(app(), Props {})?
+    t.send(.Reduced(false))
+    t.send(.DemoVisible(true))
+    let html = t.render_html()
+    assert html.contains("<em>")
+    assert html.contains("hidden")
+}
+
+test "Reduced motion behält statisches Final-HTML ohne Tippanimation" {
+    let t = web.TestApp.new(app(), Props { german: true })?
+    t.send(.Reduced(true))
+    let html = t.render_html()
+    assert html.contains("<strong>frische Kräuter</strong>")
+    assert html.contains("<em>")
+    assert t.state().demo_phase == 3u8
+}
+
+test "bw_call routet Demo-Timer mit Browser-Subscriptions" {
+    let empty: [u8; 0] = []
+    let scratch: [u8; 65536u64] = [0u8; 65536u64]
+    let h = bw_call(web.internal.HOST_INIT, 0u64, 0u32, empty, mut scratch)
+    let open = web.WireOut.new()
+    open.str("blood_notes_website.island")
+    open.u8(0u8)
+    open.bytes(empty)
+    let _ = bw_call(web.internal.HOST_OPEN, h, 1u32, open.into_vec(), mut scratch)
+    let _ = bw_call(web.internal.HOST_COMMIT, h, 1u32, empty, mut scratch)
+
+    let media = web.WireOut.new()
+    media.u8(web.internal.IN_HOST)
+    media.u8(3u8)
+    media.str(host_key("(prefers-reduced-motion: reduce)"))
+    media.bytes([0u8])
+    let _ = bw_call(web.internal.HOST_EVENT, h, 1u32, media.into_vec(), mut scratch)
+
+    let intersection = web.WireOut.new()
+    let visible = web.WireOut.new()
+    visible.u8(1u8)
+    visible.f32(0.5)
+    intersection.u8(web.internal.IN_HOST)
+    intersection.u8(2u8)
+    intersection.str(host_key("demo-visibility"))
+    intersection.bytes(visible.into_vec())
+    let _ = bw_call(web.internal.HOST_EVENT, h, 1u32, intersection.into_vec(), mut scratch)
+
+    let timer = web.WireOut.new()
+    timer.u8(web.internal.IN_TIMER)
+    timer.str(host_key("demo-0-0"))
+    let n = bw_call(web.internal.HOST_EVENT, h, 1u32, timer.into_vec(), mut scratch)
+    assert n > web.internal.BWOP_HEADER_LEN
+    let _ = bw_call(web.internal.HOST_CLOSE, h, 1u32, empty, mut scratch)
+}
+
+test "Browser-Messungen aktualisieren Maße und sichere Defaults" {
+    let t = web.TestApp.new(app(), Props {})?
+    t.send(.Resize(web.ResizeEvent { width: 800.0, height: 600.0, dpr: 2.0 }))
+    assert t.state().body_width == 800.0
+    assert t.state().body_height == 600.0
+    assert t.state().dpr == 2.0
+    t.send(.Viewport(web.Viewport { width: 1200.0, height: 800.0, scroll_y: 100.0, scroll_h: 2400.0, dpr: 1.5 }))
+    assert t.state().viewport_width == 1200.0
+    assert t.state().viewport_height == 800.0
+    assert t.state().scroll_y == 100.0
+    t.send(.Measured("main", .None))
+    assert t.state().main_box.width == 0.0
+}
+
+test "Scroll aktualisiert das Faden-Ziel aus gemessenen Knoten" {
+    let t = web.TestApp.new(app(), Props {})?
+    t.send(.KnotsMeasured([
+        web.MeasuredRect { rect: web.Rect { top: 100.0 }, id: "start" },
+        web.MeasuredRect { rect: web.Rect { top: 300.0 }, id: "design" },
+        web.MeasuredRect { rect: web.Rect { top: 500.0 }, id: "license" },
+    ]))
+    t.send(.Scroll(web.ScrollEvent { top: 750.0, scroll_h: 2000.0, client_h: 500.0 }))
+    assert t.state().thread_target == 300.0
+}
+
+test "Pointer aktualisiert Position und Geschwindigkeit" {
+    let t = web.TestApp.new(app(), Props {})?
+    t.send(.Pointer(web.PointerEvent { x: 10.0, y: 20.0 }))
+    t.send(.Pointer(web.PointerEvent { x: 13.0, y: 24.0 }))
+    assert t.state().pointer_x == 13.0
+    assert t.state().pointer_y == 24.0
+    assert t.state().pointer_speed == 5.0
+}
+
+test "Font-Ready und Canvas-Sichtbarkeit werden im Animations-State gehalten" {
+    let t = web.TestApp.new(app(), Props {})?
+    t.send(.FontsReady)
+    assert t.state().fonts_ready
+    t.send(.CanvasVisible(0u8, true))
+    t.send(.CanvasVisible(1u8, true))
+    t.send(.CanvasVisible(2u8, true))
+    assert t.state().drips_visible
+    assert t.state().vein_visible
+    assert t.state().pool_visible
+}
+
+test "Canvas CSS-Maße skalieren bei hohem DPR nicht mit" {
+    let t = web.TestApp.new(app(), Props {})?
+    t.send(.Resize(web.ResizeEvent { width: 800.0, height: 600.0, dpr: 2.0 }))
+    t.send(.Measured("main", .Some(web.Rect { width: 800.0, height: 1000.0 })))
+    t.send(.Measured("hero", .Some(web.Rect { width: 800.0, height: 300.0 })))
+    t.send(.Measured("pool", .Some(web.Rect { width: 800.0, height: 330.0 })))
+    let html = t.render_html()
+    assert html.contains("width:60px;height:1024.0px")
+    assert html.contains("width:800.0px;height:370.0px")
+    assert html.contains("width:800.0px;height:330.0px")
+}

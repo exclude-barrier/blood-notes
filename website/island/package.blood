@@ -1,0 +1,9 @@
+Package {
+    name: "blood_notes_website.island"
+    src: "."
+    entry: "blood_notes_website.island.bw_call"
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["bw_call"] }
+    deps: [Dep { name: "web", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "3d09b9d3a2099c84f9745422fa05c2d1a091cdfa", path: "pkg/web" } }]
+}

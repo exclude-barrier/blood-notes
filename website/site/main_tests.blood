@@ -1,0 +1,12 @@
+namespace blood_notes_website.site
+
+test "englische und deutsche Seiten nutzen das Island ohne alte Skripte" {
+    let en = web.render_view<()> { v => draw_page(false, mut v) }
+    let de = web.render_view<()> { v => draw_page(true, mut v) }
+    assert en.contains("data-bw-island=\"blood_notes_website.island\"")
+    assert de.contains("data-bw-island=\"blood_notes_website.island\"")
+    assert !en.contains("/blood.js")
+    assert !en.contains("/demo.js")
+    assert !de.contains("/blood.js")
+    assert !de.contains("/demo.js")
+}

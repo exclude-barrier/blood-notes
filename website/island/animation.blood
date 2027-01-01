@@ -1,0 +1,568 @@
+namespace blood_notes_website.island
+
+priv const ANIM_RED: str = "#dc1f3a"
+priv const ANIM_LIGHT: str = "#ff8494"
+priv const ANIM_DARK: str = "#5c0c18"
+priv const ANIM_POOL_GAP: f32 = 6.0
+priv const ANIM_POOL_LEVEL: f32 = 170.0
+
+@derive(Copy, Eq, Show, Default, web.Wire)
+pub struct TitleSite {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub span: f32 = 0.0
+}
+
+@derive(Copy, Eq, Show, Default, web.Wire)
+pub struct TitleDrip {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub span: f32 = 0.0
+    pub l: f32 = 0.0
+    pub max: f32 = 0.0
+    pub w: f32 = 0.0
+    pub q: f32 = 0.0
+    pub torn: f32 = 0.0
+}
+
+@derive(Copy, Eq, Show, Default, web.Wire)
+pub struct FallingDrop {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub from: f32 = 0.0
+    pub v: f32 = 0.0
+    pub r: f32 = 0.0
+    pub age: f32 = 0.0
+}
+
+@derive(Copy, Eq, Show, Default, web.Wire)
+pub struct ThreadDrop {
+    pub y: f32 = 0.0
+    pub v: f32 = 0.0
+    pub r: f32 = 0.0
+    pub next: u64 = 0u64
+    pub dead: bool = false
+}
+
+@derive(Copy, Eq, Show, Default, web.Wire)
+pub struct KnotState {
+    pub rest: f32 = 5.5
+    pub s: f32 = 0.0
+    pub v: f32 = 0.0
+    pub blood: f32 = 0.0
+    pub hold: f32 = 0.0
+}
+
+@derive(Copy, Eq, Show, Default, web.Wire)
+pub struct PoolDrop {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub vx: f32 = 0.0
+    pub vy: f32 = 0.0
+    pub r: f32 = 0.0
+    pub dead: bool = false
+}
+
+@derive(Eq, Show, Default, web.Wire)
+pub struct AnimationState {
+    pub initialized: bool = false
+    pub live: bool = false
+    pub seed: u64 = 0u64
+    pub time: f32 = 0.0
+    pub title_unit: f32 = 1.0
+    pub title_limit: u64 = 2u64
+    pub title_pause: f32 = 0.0
+    pub title_w: f32 = 0.0
+    pub title_h: f32 = 0.0
+    pub title_box_w: f32 = 0.0
+    pub title_box_h: f32 = 0.0
+    pub title_sites: Vec<TitleSite> = []
+    pub title_drips: Vec<TitleDrip> = []
+    pub falling: Vec<FallingDrop> = []
+    pub thread_feed: f32 = 0.0
+    pub thread_bead: f32 = 0.0
+    pub thread_bead_ready: bool = false
+    pub thread_drops: Vec<ThreadDrop> = []
+    pub knot_states: Vec<KnotState> = []
+    pub thread_sum: Vec<f32> = []
+    pub thread_h: f32 = 0.0
+    pub pool_h: Vec<f32> = []
+    pub pool_v: Vec<f32> = []
+    pub pool_drops: Vec<PoolDrop> = []
+    pub pool_w: f32 = 0.0
+    pub pool_height: f32 = 0.0
+    pub pool_x: f32 = 0.0
+}
+
+@derive(Eq, Show, Default)
+pub struct AnimationFrame {
+    pub drips: Vec<u8> = []
+    pub vein: Vec<u8> = []
+    pub pool: Vec<u8> = []
+    pub active: bool = false
+}
+
+priv fn animation_boxes_valid(s: State) -> bool {
+    s.main_box.width > 0.0 && s.main_box.height > 0.0 &&
+        s.hero_box.width > 0.0 && s.hero_box.height > 0.0 &&
+        s.pool_box.width > 0.0 && s.pool_box.height > 0.0 &&
+        !s.centers.is_empty()
+}
+
+pub fn animation_active(s: State) -> bool {
+    s.motion_known && !s.reduced && s.fonts_ready && animation_boxes_valid(s) &&
+        (s.drips_visible || s.vein_visible || s.pool_visible)
+}
+
+pub fn animation_random(mut s: State, min: f32, max: f32) -> f32 {
+    let x = if s.anim.seed == 0u64 { 0x9e3779b97f4a7c15u64 } else { s.anim.seed }
+    let a = x ^ (x >> 12u64)
+    let b = a ^ (a << 25u64)
+    let next = b ^ (b >> 27u64)
+    s.anim.seed = next
+    let unit = ((next >> 11u64) & 0x000fffffffffffffu64).to_f32() / 9007199254740992.0
+    min + unit * (max - min)
+}
+
+priv fn animation_pool_x(s: State) -> f32 {
+    let gap = std.f32.clamp(s.viewport_width * 0.07, 40.0, 88.0)
+    std.f32.clamp(s.main_box.left + gap / 2.0, 0.0, s.pool_box.width)
+}
+
+priv fn animation_title_sites(mut s: State) {
+    s.anim.title_sites = []
+    let hero = s.hero_box
+    let title = s.title_box
+    let unit = if title.height > 0.0 {
+        std.f32.clamp(title.height / 104.0, 0.35, 1.5)
+    } else {
+        std.f32.clamp(hero.height / 300.0, 0.5, 1.5)
+    }
+    let text_left = if title.width > 0.0 { title.left - hero.left + title.height * 1.05 } else { hero.width * 0.22 }
+    let text_width = if title.width > 0.0 {
+        std.f32.max(40.0, title.width - title.height * 1.05)
+    } else {
+        std.f32.max(40.0, hero.width * 0.62)
+    }
+    let y = if title.height > 0.0 { title.top - hero.top + title.height * 0.95 } else { hero.height * 0.55 }
+    let count = std.num.max(2u64, (text_width / (24.0 * unit)).to_u64())
+    let step = text_width / count.to_f32()
+    for i in 0..count {
+        let x = text_left + (i.to_f32() + 0.5) * step
+        if x >= 0.0 && x <= hero.width {
+            s.anim.title_sites.push(TitleSite { x, y, span: 8.0 * unit })
+        }
+    }
+    s.anim.title_unit = unit
+    s.anim.title_limit = std.num.max(2u64, (text_width / 90.0).to_u64())
+    s.anim.title_box_w = title.width
+    s.anim.title_box_h = title.height
+}
+
+priv fn animation_prepare(mut s: State) {
+    if !s.anim.initialized {
+        s.anim.initialized = true
+        s.anim.seed = 0x9e3779b97f4a7c15u64
+        s.anim.title_pause = 0.9
+        s.anim.thread_feed = 0.4
+        s.anim.thread_bead = s.thread_target
+        s.anim.thread_bead_ready = true
+    }
+    let title_h = s.hero_box.height + 70.0
+    if s.anim.title_w != s.hero_box.width || s.anim.title_h != title_h ||
+        s.anim.title_box_w != s.title_box.width || s.anim.title_box_h != s.title_box.height ||
+        s.anim.title_sites.is_empty() {
+        s.anim.title_w = s.hero_box.width
+        s.anim.title_h = title_h
+        animation_title_sites(mut s)
+    }
+    if s.anim.thread_h != s.main_box.height {
+        s.anim.thread_h = s.main_box.height
+        let n = (s.anim.thread_h).ceil().to_u64() + 1u64
+        s.anim.thread_sum = Vec.filled<f32>(n, 3.375)
+    }
+    if s.anim.pool_w != s.pool_box.width || s.anim.pool_height != s.pool_box.height {
+        s.anim.pool_w = s.pool_box.width
+        s.anim.pool_height = s.pool_box.height
+        let n = (s.anim.pool_w / ANIM_POOL_GAP).ceil().to_u64() + 2u64
+        s.anim.pool_h = Vec.filled<f32>(n, 0.0)
+        s.anim.pool_v = Vec.filled<f32>(n, 0.0)
+    }
+    s.anim.pool_x = animation_pool_x(s)
+    if s.anim.knot_states.len() != s.centers.len() {
+        let old = std.mem.replace(mut s.anim.knot_states, [])
+        for i in 0..s.centers.len() {
+            if i < old.len() { s.anim.knot_states.push(old[i]) } else { s.anim.knot_states.push(KnotState {}) }
+        }
+    }
+}
+
+priv fn animation_title_start(mut s: State) {
+    if s.anim.title_sites.is_empty() { return }
+    let unit = s.anim.title_unit
+    let free: Vec<TitleSite> = []
+    for site in s.anim.title_sites {
+        let ok = true
+        for d in s.anim.title_drips {
+            if std.f32.abs(d.x - site.x) <= 24.0 * unit { ok = false; break }
+        }
+        if ok { free.push(site) }
+    }
+    if free.is_empty() { return }
+    let site = if free.len() == 1u64 {
+        free[0u64]
+    } else {
+        let pick = std.num.min(animation_random(mut s, 0.0, free.len().to_f32()).to_u64(), free.len() - 1u64)
+        free[pick]
+    }
+    s.anim.title_drips.push(TitleDrip {
+        x: site.x, y: site.y, span: site.span, l: 0.0,
+        max: animation_random(mut s, 26.0, 66.0) * unit,
+        w: animation_random(mut s, 3.4, 5.6) * unit, q: 0.0, torn: 0.0,
+    })
+}
+
+priv fn animation_title_half(d: TitleDrip, y: f32, unit: f32) -> f32 {
+    let neck = d.w * (0.62 - 0.5 * d.q * d.q)
+    let tip = std.f32.max(0.01, if d.torn > 0.0 { neck * 1.3 } else { d.w * (0.6 + 0.5 * d.q) })
+    let from = std.f32.max(0.01, d.l - std.f32.min(d.l / 2.0, tip))
+    let flare = std.f32.min(d.l, 13.0 * unit)
+    let shoulder = std.f32.min(d.w * 1.5, d.span - neck) * std.f32.min(1.0, d.l / (8.0 * unit))
+    let close_y = std.f32.max(0.0, y - d.y)
+    let close = if close_y > from {
+        (std.f32.max(0.0, 1.0 - ((close_y - from) / tip) * ((close_y - from) / tip))).sqrt()
+    } else { 1.0 }
+    let up = if y < flare { shoulder * (1.0 - y / flare) * (1.0 - y / flare) } else { 0.0 }
+    let t = std.f32.clamp((from - y) / (tip * 3.4), 0.0, 1.0)
+    let bulb = neck + (tip - neck) * (1.0 - t * t * (3.0 - 2.0 * t))
+    std.f32.max(std.f32.min(neck, d.l) + up, bulb) * close
+}
+
+priv fn animation_draw_title_drip(mut c: web.Canvas2d, d: TitleDrip, unit: f32) {
+    let top = d.y - 2.0 * unit
+    let bottom = d.y + d.l
+    let right: Vec<f32> = []
+    c.begin_path()
+    let y = top
+    while y < bottom {
+        let w = animation_title_half(d, y, unit)
+        c.line_to(d.x - w, y)
+        right.push(d.x + w)
+        right.push(y)
+        y = std.f32.min(bottom, y + 0.5)
+    }
+    let w = animation_title_half(d, bottom, unit)
+    c.line_to(d.x - w, bottom)
+    right.push(d.x + w)
+    right.push(bottom)
+    let n = right.len() / 2u64
+    let i = n
+    while i > 0u64 {
+        let at = i - 1u64
+        c.line_to(right[at * 2u64], right[at * 2u64 + 1u64])
+        i = at
+    }
+    c.fill()
+}
+
+priv fn animation_tear(mut c: web.Canvas2d, x: f32, y: f32, r: f32, tail: f32) {
+    c.begin_path()
+    c.move_to(x, y - tail)
+    c.bezier_to(x + r * 0.12, y - tail * 0.5, x + r, y - r * 0.8, x + r, y)
+    c.arc(x, y, r, 0.0, std.f32.PI, false)
+    c.bezier_to(x - r, y - r * 0.8, x - r * 0.12, y - tail * 0.5, x, y - tail)
+    c.fill()
+}
+
+priv fn animation_glint(mut c: web.Canvas2d, x: f32, y: f32, r: f32) {
+    c.fill_style(ANIM_LIGHT)
+    c.begin_path()
+    c.ellipse(x - r * 0.36, y - r * 0.3, r * 0.13, r * 0.26, 0.5, 0.0, std.f32.TAU, false)
+    c.fill()
+    c.fill_style(ANIM_RED)
+}
+
+priv fn animation_title_step(mut s: State, dt: f32) -> web.Canvas2d {
+    let c = web.Canvas2d.new()
+    c.size(s.anim.title_w, s.anim.title_h, std.f32.min(s.dpr, 2.0))
+    c.clear_rect(0.0, 0.0, s.anim.title_w, s.anim.title_h)
+    c.fill_style(ANIM_RED)
+    let over = s.pointer_y > s.hero_box.top - 30.0 && s.pointer_y < s.hero_box.top + s.hero_box.height + 60.0
+    s.anim.title_pause -= dt * (if over { 3.0 } else { 1.0 })
+    if s.anim.title_pause < 0.0 {
+        s.anim.title_pause = animation_random(mut s, 0.35, 0.95)
+        let limit = s.anim.title_limit + (if over { 2u64 } else { 0u64 })
+        if s.anim.title_drips.len() < limit { animation_title_start(mut s) }
+    }
+    for i in 0..s.anim.title_drips.len() {
+        let d = s.anim.title_drips[i]
+        if d.torn > 0.0 {
+            let target = if d.torn > 0.5 { -2.0 } else { 7.0 * s.anim.title_unit }
+            let rate = if d.torn > 0.5 { 3.0 } else { 11.0 }
+            d.torn += dt
+            d.q *= std.f32.exp(-6.0 * dt)
+            d.l += (target - d.l) * rate * dt
+        } else {
+            let rush = if over && std.f32.abs(s.pointer_x - s.hero_box.left - d.x) < 60.0 * s.anim.title_unit { 2.6 } else { 1.0 }
+            d.l += (5.0 + 42.0 * std.f32.pow(d.l / std.f32.max(d.max, 0.01), 1.5)) * s.anim.title_unit * rush * dt
+            d.q = d.l / std.f32.max(d.max, 0.01)
+            if d.q >= 1.0 {
+                let r = d.w * 1.1
+                s.anim.falling.push(FallingDrop { x: d.x, y: d.y + d.l - r, from: d.y + d.l, v: 30.0, r, age: 0.0 })
+                d.l -= r * 4.0
+                d.torn = dt
+            }
+        }
+        s.anim.title_drips[i] = d
+        if d.l > 0.4 { animation_draw_title_drip(mut c, d, s.anim.title_unit) }
+    }
+    for i in 0..s.anim.falling.len() {
+        let f = s.anim.falling[i]
+        f.age += dt
+        f.v += 760.0 * dt
+        f.y += f.v * dt
+        let gone = (f.y - f.from) / std.f32.max(0.001, s.anim.title_h - f.from)
+        let r = f.r * (1.0 - std.f32.pow(std.f32.max(0.0, gone), 4.0))
+        if r > 0.3 {
+            animation_tear(mut c, f.x, f.y, r, r * (1.9 + 1.7 * std.f32.exp(-9.0 * f.age)))
+        }
+        s.anim.falling[i] = f
+    }
+    s.anim.title_drips.retain({ d => !(d.torn > 0.0 && d.l <= 0.4) })
+    let h = s.anim.title_h
+    s.anim.falling.retain({ f => f.y < h })
+    c
+}
+
+priv fn animation_bump(mut s: State, y: f32, r: f32, up: f32, down: f32) {
+    let n = s.anim.thread_sum.len()
+    if n == 0u64 || r <= 0.0 { return }
+    let af = ((y - r * up * 2.2)).floor()
+    let bf = ((y + r * down * 2.2)).ceil()
+    let a = if af <= 0.0 { 0u64 } else { af.to_u64() }
+    let b = if bf < 0.0 { return } else { std.num.min(bf.to_u64(), n - 1u64) }
+    let i = a
+    while i <= b {
+        let d = i.to_f32() - y
+        let den = r * (if d < 0.0 { up } else { down })
+        if den > 0.001 {
+            let w = r * std.f32.exp(-std.f32.pow(std.f32.abs(d / den), 3.4) * 1.15)
+            s.anim.thread_sum[i] += w * w * w
+        }
+        i = i + 1u64
+    }
+}
+
+priv fn animation_pool_push(mut s: State, at: f32, force: f32, wide: f32) {
+    let n = s.anim.pool_v.len()
+    if n == 0u64 || wide <= 0.0 { return }
+    let center = at / ANIM_POOL_GAP
+    let af = (center - wide * 3.0).floor()
+    let bf = (center + wide * 3.0).ceil()
+    let a = if af <= 0.0 { 0u64 } else { af.to_u64() }
+    let b = if bf < 0.0 { return } else { std.num.min(bf.to_u64(), n - 1u64) }
+    let i = a
+    while i <= b {
+        let d = (i.to_f32() - center) / wide
+        s.anim.pool_v[i] -= force * std.f32.exp(-(d * d))
+        i = i + 1u64
+    }
+}
+
+pub fn animation_pool_splash(mut s: State, r: f32) {
+    if !s.pool_visible || s.anim.pool_v.is_empty() { return }
+    animation_pool_push(mut s, s.anim.pool_x, r * 92.0, 2.6)
+    let count = (r * 1.4).round().to_u64()
+    for _ in 0..count {
+        s.anim.pool_drops.push(PoolDrop {
+            x: s.anim.pool_x + animation_random(mut s, -5.0, 5.0),
+            y: ANIM_POOL_LEVEL - 6.0,
+            vx: animation_random(mut s, -95.0, 95.0),
+            vy: -animation_random(mut s, 110.0, 150.0 + r * 26.0),
+            r: animation_random(mut s, 1.4, 1.8 + r * 0.45), dead: false,
+        })
+    }
+}
+
+pub fn animation_pool_stir(mut s: State) {
+    if !s.pool_visible || s.anim.pool_v.is_empty() { return }
+    if s.pointer_y > s.pool_box.top + ANIM_POOL_LEVEL - 40.0 {
+        animation_pool_push(mut s, s.pointer_x - s.pool_box.left, std.f32.min(60.0, s.pointer_speed * 2.5), 5.0)
+    }
+}
+
+priv fn animation_thread_step(mut s: State, dt: f32) -> web.Canvas2d {
+    let c = web.Canvas2d.new()
+    c.size(60.0, s.anim.thread_h + 24.0, std.f32.min(s.dpr, 2.0))
+    c.clear_rect(0.0, 0.0, 60.0, s.anim.thread_h + 24.0)
+    c.fill_style(ANIM_RED)
+    s.anim.thread_feed -= dt
+    if s.anim.thread_feed < 0.0 {
+        s.anim.thread_feed = animation_random(mut s, 1.9, 2.9)
+        s.anim.thread_drops.push(ThreadDrop { y: -12.0, v: 120.0, r: animation_random(mut s, 3.6, 4.8), next: 0u64, dead: false })
+    }
+    let want = s.thread_target
+    if !s.anim.thread_bead_ready {
+        s.anim.thread_bead = want
+        s.anim.thread_bead_ready = true
+    }
+    let move_by = (want - s.anim.thread_bead) * (1.0 - std.f32.exp(-9.0 * dt))
+    s.anim.thread_bead += move_by
+    let rush = std.f32.min(1.6, std.f32.abs(move_by / std.f32.max(dt, 0.001)) / 900.0)
+    s.thread_now = -1i64
+    for i in 0..s.centers.len() {
+        if s.centers[i] <= s.anim.thread_bead + 1.0 { s.thread_now = i.to_i64() }
+    }
+    for i in 0..s.anim.thread_drops.len() {
+        let d = s.anim.thread_drops[i]
+        d.v += (58.0 * d.r - d.v) * 2.4 * dt
+        d.y += d.v * dt
+        if d.next < s.centers.len() && d.y >= s.centers[d.next] {
+            let k = s.anim.knot_states[d.next]
+            s.anim.knot_states[d.next].blood = std.f32.min(6.5, std.f32.cbrt(std.f32.pow(k.blood, 3.0) + std.f32.pow(d.r, 3.0)))
+            s.anim.knot_states[d.next].hold = std.f32.min(k.hold, 0.25)
+            s.anim.knot_states[d.next].v += 62.0
+            d.dead = true
+        } else if d.y > s.main_box.height {
+            animation_pool_splash(mut s, d.r)
+            d.dead = true
+        }
+        s.anim.thread_drops[i] = d
+    }
+    for i in 0..s.anim.knot_states.len() {
+        let k = s.anim.knot_states[i]
+        let target = if i.to_i64() == s.thread_now { 9.0 } else { 5.5 }
+        k.rest += (target - k.rest) * 7.0 * dt
+        k.v += (-210.0 * k.s - 8.0 * k.v) * dt
+        k.s += k.v * dt
+        if k.blood > 0.0 {
+            k.hold += dt
+            if k.hold >= 0.95 {
+                s.anim.thread_drops.push(ThreadDrop { y: s.centers[i] + 15.0, v: 24.0, r: k.blood, next: i + 1u64, dead: false })
+                k.blood = 0.0
+                k.hold = 0.0
+                k.v -= 46.0
+            }
+        }
+        s.anim.knot_states[i] = k
+    }
+    s.anim.thread_drops.retain({ d => !d.dead })
+    for i in 0..s.anim.thread_sum.len() { s.anim.thread_sum[i] = 3.375 }
+    for i in 0..s.anim.knot_states.len() {
+        let k = s.anim.knot_states[i]
+        animation_bump(mut s, s.centers[i], std.f32.max(3.0, k.rest + k.s + k.blood * 0.25), 1.0, 1.0)
+        if k.blood > 0.0 {
+            animation_bump(mut s, s.centers[i] + 15.0 * std.f32.pow(k.hold / 0.95, 2.0), k.blood, 1.0, 1.0)
+        }
+    }
+    for i in 0..s.anim.thread_drops.len() {
+        let d = s.anim.thread_drops[i]
+        animation_bump(mut s, d.y, d.r, 1.1 + d.v / 110.0, 0.95)
+    }
+    let ahead = want < s.anim.thread_bead
+    animation_bump(mut s, s.anim.thread_bead, 7.5 - rush * 1.6, 1.0 + (if ahead { 0.0 } else { rush * 3.0 }), 1.0 + (if ahead { rush * 3.0 } else { 0.0 }))
+    c.begin_path()
+    for i in 0..s.anim.thread_sum.len() {
+        let w = std.f32.cbrt(std.f32.max(0.0, s.anim.thread_sum[i]))
+        c.line_to(30.0 - w, i.to_f32())
+    }
+    let n = s.anim.thread_sum.len()
+    let i = n
+    while i > 0u64 {
+        let at = i - 1u64
+        let w = std.f32.cbrt(std.f32.max(0.0, s.anim.thread_sum[at]))
+        c.line_to(30.0 + w, at.to_f32())
+        i = at
+    }
+    c.fill()
+    if rush < 0.3 { animation_glint(mut c, 30.0, s.anim.thread_bead, 8.0) }
+    for i in 0..s.anim.knot_states.len() {
+        let k = s.anim.knot_states[i]
+        if k.rest > 7.5 && std.f32.abs(s.centers[i] - s.anim.thread_bead) > 20.0 {
+            animation_glint(mut c, 30.0, s.centers[i], k.rest + k.s)
+        }
+    }
+    c
+}
+
+priv fn animation_pool_top(s: State, i: u64) -> f32 {
+    let px = i.to_f32() * ANIM_POOL_GAP
+    let calm = std.f32.sin(px / 90.0 + s.anim.time * 0.9) * 1.6 + std.f32.sin(px / 37.0 - s.anim.time * 1.3) * 0.8
+    ANIM_POOL_LEVEL - s.anim.pool_h[i] - calm - 9.0 * std.f32.exp(-std.f32.abs(px - s.anim.pool_x) / 10.0)
+}
+
+priv fn animation_pool_step(mut s: State, dt: f32) -> web.Canvas2d {
+    let c = web.Canvas2d.new()
+    c.size(s.anim.pool_w, s.anim.pool_height, std.f32.min(s.dpr, 2.0))
+    c.clear_rect(0.0, 0.0, s.anim.pool_w, s.anim.pool_height)
+    s.anim.time += dt
+    let rounds = std.num.max(1u64, (dt * 240.0).ceil().to_u64())
+    let q = dt / rounds.to_f32()
+    let n = s.anim.pool_h.len()
+    for _round in 0..rounds {
+        for i in 0..n {
+            let left = if i > 0u64 { s.anim.pool_h[i - 1u64] } else { s.anim.pool_h[i] }
+            let right = if i + 1u64 < n { s.anim.pool_h[i + 1u64] } else { s.anim.pool_h[i] }
+            let pull = left + right - 2.0 * s.anim.pool_h[i]
+            s.anim.pool_v[i] += (pull * 1700.0 - 10.0 * s.anim.pool_h[i] - 1.5 * s.anim.pool_v[i]) * q
+        }
+        for i in 0..n { s.anim.pool_h[i] += s.anim.pool_v[i] * q }
+    }
+    c.fill_style(ANIM_RED)
+    for i in 0..s.anim.pool_drops.len() {
+        let d = s.anim.pool_drops[i]
+        d.vy += 620.0 * dt
+        d.x += d.vx * dt
+        d.y += d.vy * dt
+        if d.vy > 0.0 && d.y > ANIM_POOL_LEVEL {
+            animation_pool_push(mut s, d.x, d.r * 20.0, 1.6)
+            d.dead = true
+        } else if d.x < -50.0 || d.x > s.anim.pool_w + 50.0 || d.y > s.anim.pool_height + 100.0 {
+            d.dead = true
+        } else {
+            let long = std.f32.min(0.7, std.f32.hypot(d.vx, d.vy) / 420.0)
+            c.begin_path()
+            c.ellipse(d.x, d.y, d.r * (1.0 + long), d.r * (1.0 - long * 0.35), std.f32.atan2(d.vy, d.vx), 0.0, std.f32.TAU, false)
+            c.fill()
+        }
+        s.anim.pool_drops[i] = d
+    }
+    s.anim.pool_drops.retain({ d => !d.dead })
+    c.begin_path()
+    c.move_to(-ANIM_POOL_GAP, animation_pool_top(s, 0u64))
+    for i in 0..n - 1u64 {
+        c.quad_to(i.to_f32() * ANIM_POOL_GAP, animation_pool_top(s, i), (i.to_f32() + 0.5) * ANIM_POOL_GAP, (animation_pool_top(s, i) + animation_pool_top(s, i + 1u64)) / 2.0)
+    }
+    c.line_to(s.anim.pool_w + ANIM_POOL_GAP, s.anim.pool_height)
+    c.line_to(-ANIM_POOL_GAP, s.anim.pool_height)
+    c.linear_grad_fill(0.0, ANIM_POOL_LEVEL, 0.0, s.anim.pool_height, ANIM_RED, ANIM_DARK)
+    c.fill()
+    c.save()
+    c.clip()
+    c.translate(0.0, 5.0)
+    c.alpha(0.55)
+    c.stroke_style(ANIM_LIGHT)
+    c.line_width(1.5)
+    c.stroke()
+    c.restore()
+    c
+}
+
+pub fn animation_step(mut s: State, dt: f32) -> AnimationFrame {
+    let frame = AnimationFrame { active: false }
+    if !animation_active(s) { return frame }
+    let step = std.f32.clamp(if !std.f32.is_finite(dt) || dt <= 0.0 { 0.016 } else { dt }, 0.001, 0.033)
+    animation_prepare(mut s)
+    frame.active = true
+    if s.drips_visible { frame.drips = web.Canvas2d.to_vec(animation_title_step(mut s, step)) }
+    frame.vein = web.Canvas2d.to_vec(animation_thread_step(mut s, step))
+    if s.pool_visible { frame.pool = web.Canvas2d.to_vec(animation_pool_step(mut s, step)) }
+    frame
+}
+
+pub fn animation_sync_live(mut s: State, mut cmds: web.Cmds<Msg>) {
+    let live = animation_active(s)
+    if live == s.anim.live { return }
+    s.anim.live = live
+    if live { cmds.set_doc_attr("class", "live") } else { cmds.remove_doc_attr("class") }
+}

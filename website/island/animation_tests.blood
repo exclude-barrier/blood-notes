@@ -1,0 +1,142 @@
+namespace blood_notes_website.island
+
+priv fn animation_test_state() -> State {
+    State {
+        motion_known: true,
+        fonts_ready: true,
+        drips_visible: true,
+        vein_visible: true,
+        pool_visible: true,
+        body_width: 800.0,
+        body_height: 1200.0,
+        main_box: AnimBox { left: 100.0, top: 0.0, width: 800.0, height: 1000.0 },
+        hero_box: AnimBox { left: 100.0, top: 0.0, width: 800.0, height: 300.0 },
+        pool_box: AnimBox { left: 100.0, top: 1000.0, width: 800.0, height: 330.0 },
+        centers: [100.0, 300.0, 500.0],
+        scroll_h: 1500.0,
+        client_h: 800.0,
+        dpr: 1.0,
+    }
+}
+
+test "Reduced motion erzeugt keine Animationsframes oder Canvas-Puffer" {
+    let s = State {
+        reduced: true,
+        motion_known: true,
+        fonts_ready: true,
+        drips_visible: true,
+        vein_visible: true,
+        pool_visible: true,
+        main_box: AnimBox { width: 800.0, height: 1000.0 },
+        hero_box: AnimBox { width: 800.0, height: 300.0 },
+        pool_box: AnimBox { width: 800.0, height: 330.0 },
+        centers: [100.0, 300.0, 500.0],
+    }
+    let frame = animation_step(mut s, 0.016)
+    assert !frame.active
+    assert frame.drips.is_empty()
+    assert frame.vein.is_empty()
+    assert frame.pool.is_empty()
+}
+
+test "Feste dt-Schritte sind deterministisch und erzeugen BWC2-Puffer" {
+    let s1 = animation_test_state()
+    let f1 = animation_step(mut s1, 0.016)
+    assert f1.active
+    assert !f1.drips.is_empty()
+    assert !f1.vein.is_empty()
+    assert !f1.pool.is_empty()
+    assert f1.drips[0u64] == 0x42u8
+    assert f1.vein[0u64] == 0x42u8
+    assert f1.pool[0u64] == 0x42u8
+
+    let s2 = animation_test_state()
+    let f2 = animation_step(mut s2, 0.016)
+    assert f1.drips == f2.drips
+    assert f1.vein == f2.vein
+    assert f1.pool == f2.pool
+}
+
+test "Animationszustände bleiben bei langen Läufen in den Canvas-Grenzen" {
+    let s = animation_test_state()
+    for _ in 0..240u64 {
+        let _ = animation_step(mut s, 0.016)
+    }
+    for i in 0..s.anim.title_drips.len() {
+        let d = s.anim.title_drips[i]
+        assert d.x >= 0.0 && d.x <= 800.0
+        assert d.y >= -100.0 && d.y <= 500.0
+    }
+    for i in 0..s.anim.thread_drops.len() {
+        let d = s.anim.thread_drops[i]
+        assert d.y >= -100.0 && d.y <= 1100.0
+    }
+    for i in 0..s.anim.pool_drops.len() {
+        let d = s.anim.pool_drops[i]
+        assert d.x >= -50.0 && d.x <= 850.0
+        assert d.y >= -100.0 && d.y <= 430.0
+    }
+    assert !s.anim.pool_h.is_empty()
+    assert !s.anim.pool_v.is_empty()
+}
+
+test "Animationsloop braucht Messwerte und mindestens ein sichtbares Canvas" {
+    let s = State { motion_known: true, fonts_ready: true }
+    assert !animation_active(s)
+    let hidden = State {
+        motion_known: true,
+        fonts_ready: true,
+        main_box: AnimBox { width: 800.0, height: 1000.0 },
+        hero_box: AnimBox { width: 800.0, height: 300.0 },
+        pool_box: AnimBox { width: 800.0, height: 330.0 },
+        centers: [100.0, 300.0, 500.0],
+    }
+    assert !animation_active(hidden)
+    let frame = animation_step(mut hidden, 0.016)
+    assert !frame.active
+    assert frame.drips.is_empty()
+    assert frame.vein.is_empty()
+    assert frame.pool.is_empty()
+}
+
+test "Faden bleibt bei sichtbarem Becken auch ohne Faden-Intersection gezeichnet" {
+    let s = animation_test_state()
+    s.drips_visible = false
+    s.vein_visible = false
+    s.pool_visible = true
+    let frame = animation_step(mut s, 0.016)
+    assert frame.active
+    assert !frame.vein.is_empty()
+}
+
+test "Reduced motion und unsichtbare Canvases beenden den Live-Zustand" {
+    let s = animation_test_state()
+    s.anim.live = true
+    let cmds = web.Cmds.new<Msg>()
+    on(mut s, .Reduced(true), mut cmds)
+    assert !s.anim.live
+
+    let hidden = animation_test_state()
+    hidden.anim.live = true
+    hidden.drips_visible = false
+    hidden.vein_visible = false
+    hidden.pool_visible = false
+    let hidden_cmds = web.Cmds.new<Msg>()
+    on(mut hidden, .CanvasVisible(2u8, false), mut hidden_cmds)
+    assert !hidden.anim.live
+}
+
+test "Der Faden markiert den letzten erreichten Knoten" {
+    let s = animation_test_state()
+    s.thread_target = 250.0
+    let _ = animation_step(mut s, 0.016)
+    assert s.thread_now == 0i64
+}
+
+test "Scroll erneuert Viewport-Messungen für Pointer und Canvas" {
+    let s = animation_test_state()
+    s.anim.live = true
+    let cmds = web.Cmds.new<Msg>()
+    on(mut s, .Scroll(web.ScrollEvent { top: 100.0, scroll_h: 1500.0, client_h: 800.0 }), mut cmds)
+    assert web.Cmds.host_count(cmds) == 6u64
+}

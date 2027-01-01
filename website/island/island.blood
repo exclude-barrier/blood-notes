@@ -1,0 +1,568 @@
+namespace blood_notes_website.island
+
+@derive(Eq, Show, Default, web.Wire)
+pub struct Props {
+    pub german: bool = false
+}
+
+@derive(Copy, Eq, Show, Default, web.Wire)
+pub struct AnimBox {
+    pub left: f32 = 0.0
+    pub top: f32 = 0.0
+    pub width: f32 = 0.0
+    pub height: f32 = 0.0
+}
+
+@derive(Eq, Show, Default, web.Wire)
+pub struct State {
+    pub german: bool = false
+    pub demo_line: u64 = 0u64
+    pub demo_char: u64 = 0u64
+    pub demo_phase: u8 = 0u8
+    pub demo_started: bool = false
+    pub demo_visible: bool = false
+    pub motion_known: bool = false
+    pub reduced: bool = false
+    pub body_width: f32 = 0.0
+    pub body_height: f32 = 0.0
+    pub dpr: f32 = 1.0
+    pub viewport_width: f32 = 0.0
+    pub viewport_height: f32 = 0.0
+    pub scroll_x: f32 = 0.0
+    pub scroll_y: f32 = 0.0
+    pub scroll_h: f32 = 0.0
+    pub client_h: f32 = 0.0
+    pub main_box: AnimBox = AnimBox {}
+    pub hero_box: AnimBox = AnimBox {}
+    pub title_box: AnimBox = AnimBox {}
+    pub pool_box: AnimBox = AnimBox {}
+    pub knot_boxes: Vec<AnimBox> = []
+    pub centers: Vec<f32> = []
+    pub thread_target: f32 = 0.0
+    pub thread_now: i64 = -1i64
+    pub pointer_x: f32 = -10000.0
+    pub pointer_y: f32 = -10000.0
+    pub pointer_speed: f32 = 0.0
+    pub fonts_ready: bool = false
+    pub drips_visible: bool = false
+    pub vein_visible: bool = false
+    pub pool_visible: bool = false
+    pub anim: AnimationState = AnimationState {}
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Noop
+    DemoVisible(bool)
+    Reduced(bool)
+    DemoTick
+    DemoSettle
+    Resize(web.ResizeEvent)
+    Viewport(web.Viewport)
+    Scroll(web.ScrollEvent)
+    Pointer(web.PointerEvent)
+    Measured(str, Option<web.Rect>)
+    KnotsMeasured(Vec<web.MeasuredRect>)
+    FontsReady
+    CanvasVisible(u8, bool)
+    AnimationFrame(web.FrameEvent)
+}
+
+pub fn init(move p: Props) -> State {
+    State { german: p.german }
+}
+
+pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
+    match move msg {
+        .Noop => (),
+        .DemoVisible(visible) => demo_visible(mut s, visible),
+        .Reduced(reduced) => demo_reduced(mut s, reduced),
+        .DemoTick => demo_tick(mut s),
+        .DemoSettle => demo_settle(mut s),
+        .Resize(e) => {
+            animation_resize(mut s, e)
+            request_measurements(mut cmds)
+        },
+        .Viewport(e) => animation_viewport(mut s, e),
+        .Scroll(e) => {
+            animation_scroll(mut s, e)
+            request_measurements(mut cmds)
+        },
+        .Pointer(e) => animation_pointer(mut s, e),
+        .Measured(key, rect) => animation_measured(mut s, key, rect),
+        .KnotsMeasured(rects) => animation_knots(mut s, rects),
+        .FontsReady => {
+            s.fonts_ready = true
+            request_measurements(mut cmds)
+        },
+        .CanvasVisible(which, visible) => animation_canvas_visible(mut s, which, visible),
+        .AnimationFrame(e) => {
+            let frame = animation_step(mut s, e.dt_ms / 1000.0)
+            if !frame.drips.is_empty() { cmds.canvas2d(".drips", move frame.drips) }
+            if !frame.vein.is_empty() { cmds.canvas2d(".vein", move frame.vein) }
+            if !frame.pool.is_empty() { cmds.canvas2d(".pool canvas.blood", move frame.pool) }
+        },
+    }
+    animation_sync_live(mut s, mut cmds)
+}
+
+pub fn on_mount(mut s: State, _env: web.Env, mut cmds: web.Cmds<Msg>) {
+    request_measurements(mut cmds)
+    animation_sync_live(mut s, mut cmds)
+}
+
+priv fn request_measurements(mut cmds: web.Cmds<Msg>) {
+    cmds.measure("animation-main", .Select("main"))
+    cmds.measure("animation-hero", .Select("#start"))
+    cmds.measure("animation-title", .Select("#start h1"))
+    cmds.measure("animation-pool", .Select(".pool"))
+    cmds.measure_all("animation-knots", ".knot")
+    cmds.measure_viewport("animation-viewport")
+}
+
+priv fn anim_box(rect: Option<web.Rect>) -> AnimBox {
+    match rect {
+        .Some(r) => AnimBox { left: r.left, top: r.top, width: r.width, height: r.height },
+        .None => AnimBox {},
+    }
+}
+
+priv fn update_animation_goal(mut s: State) {
+    if s.centers.is_empty() {
+        s.thread_target = 0.0
+        return
+    }
+    let max = s.scroll_h - s.client_h
+    let part = if max > 0.0 {
+        let p = s.scroll_y / max
+        if p < 0.0 { 0.0 } else if p > 1.0 { 1.0 } else { p }
+    } else { 0.0 }
+    let first = s.centers[0u64]
+    let last = s.centers[s.centers.len() - 1u64]
+    s.thread_target = first + part * (last - first)
+}
+
+pub fn animation_resize(mut s: State, e: web.ResizeEvent) {
+    s.body_width = e.width
+    s.body_height = e.height
+    s.dpr = e.dpr
+}
+
+pub fn animation_viewport(mut s: State, e: web.Viewport) {
+    s.viewport_width = e.width
+    s.viewport_height = e.height
+    s.scroll_x = e.scroll_x
+    s.scroll_y = e.scroll_y
+    s.scroll_h = e.scroll_h
+    s.client_h = e.height
+    s.dpr = e.dpr
+    update_animation_goal(mut s)
+}
+
+pub fn animation_scroll(mut s: State, e: web.ScrollEvent) {
+    s.scroll_x = e.left
+    s.scroll_y = e.top
+    s.scroll_h = e.scroll_h
+    s.client_h = e.client_h
+    update_animation_goal(mut s)
+}
+
+pub fn animation_pointer(mut s: State, e: web.PointerEvent) {
+    let dx = e.x - s.pointer_x
+    let dy = e.y - s.pointer_y
+    s.pointer_speed = (dx * dx + dy * dy).sqrt()
+    s.pointer_x = e.x
+    s.pointer_y = e.y
+    animation_pool_stir(mut s)
+}
+
+pub fn animation_measured(mut s: State, key: str, rect: Option<web.Rect>) {
+    let box = anim_box(rect)
+    if key == "main" {
+        s.main_box = box
+    } else if key == "hero" {
+        s.hero_box = box
+    } else if key == "title" {
+        s.title_box = box
+    } else if key == "pool" {
+        s.pool_box = box
+    }
+}
+
+pub fn animation_knots(mut s: State, rects: Vec<web.MeasuredRect>) {
+    s.knot_boxes = []
+    s.centers = []
+    let scroll = s.scroll_y
+    for item in rects {
+        let box = anim_box(.Some(item.rect))
+        s.knot_boxes.push(box)
+        s.centers.push(box.top + scroll)
+    }
+    update_animation_goal(mut s)
+}
+
+pub fn animation_canvas_visible(mut s: State, which: u8, visible: bool) {
+    if which == 0u8 {
+        s.drips_visible = visible
+    } else if which == 1u8 {
+        s.vein_visible = visible
+    } else if which == 2u8 {
+        s.pool_visible = visible
+    }
+}
+
+pub fn demo_prefix(text: str, count: u64) -> str {
+    let out = ""
+    let seen = 0u64
+    for c in std.text.chars(text) {
+        if seen >= count { break }
+        std.text.push_char(mut out, c)
+        seen += 1u64
+    }
+    out
+}
+
+pub fn demo_md(german: bool, line: u64) -> str {
+    if line == 0u64 {
+        if german { "# Ideen Garten" } else { "# Garden ideas" }
+    } else if line == 1u64 {
+        if german { "Ein neues Hochbeet und **frische Kräuter**." } else { "A new raised bed and **fresh herbs**." }
+    } else if line == 2u64 {
+        if german { "## Hochbeet" } else { "## Raised bed" }
+    } else if line == 3u64 {
+        if german { "- [x] Standort festlegen" } else { "- [x] Choose a spot" }
+    } else if line == 4u64 {
+        if german { "- [x] Material besorgen" } else { "- [x] Get the materials" }
+    } else if line == 5u64 {
+        if german { "- [ ] Bauanleitung prüfen" } else { "- [ ] Check the instructions" }
+    } else if line == 6u64 {
+        if german { "## Kräuter" } else { "## Herbs" }
+    } else if line == 7u64 {
+        if german { "Erde und **Kompost** mischen" } else { "Mix soil and **compost**" }
+    } else { "" }
+}
+
+priv fn demo_class(line: u64, raw: bool) -> str {
+    let base = if line == 0u64 || line == 2u64 {
+        "dh"
+    } else if line == 6u64 {
+        "dh now"
+    } else if line == 3u64 || line == 4u64 {
+        "done"
+    } else if line == 5u64 {
+        "open"
+    } else { "" }
+    if raw {
+        if base.is_empty() { "raw" } else { "${base} raw" }
+    } else { base }
+}
+
+pub fn demo_reduced(mut s: State, reduced: bool) {
+    s.reduced = reduced
+    s.motion_known = true
+    if reduced {
+        s.demo_started = true
+        s.demo_phase = 3u8
+        s.demo_line = 8u64
+        s.demo_char = 0u64
+    } else if s.demo_visible && !s.demo_started {
+        s.demo_started = true
+        s.demo_phase = 1u8
+        s.demo_line = 0u64
+        s.demo_char = 0u64
+    }
+}
+
+pub fn demo_visible(mut s: State, visible: bool) {
+    s.demo_visible = visible
+    if !visible { return }
+    if s.reduced {
+        s.demo_started = true
+        s.demo_phase = 3u8
+        return
+    }
+    if s.motion_known && !s.demo_started {
+        s.demo_started = true
+        s.demo_phase = 1u8
+        s.demo_line = 0u64
+        s.demo_char = 0u64
+    }
+}
+
+pub fn demo_tick(mut s: State) {
+    if !s.demo_started || s.reduced || s.demo_phase != 1u8 { return }
+    let md = demo_md(s.german, s.demo_line)
+    let count = std.text.char_count(md)
+    if s.demo_char < count { s.demo_char += 1u64 }
+    if s.demo_char >= count { s.demo_phase = 2u8 }
+}
+
+pub fn demo_settle(mut s: State) {
+    if s.demo_phase != 2u8 { return }
+    if s.demo_line + 1u64 < 8u64 {
+        s.demo_line += 1u64
+        s.demo_char = 0u64
+        s.demo_phase = 1u8
+    } else {
+        s.demo_line = 8u64
+        s.demo_char = 0u64
+        s.demo_phase = 3u8
+    }
+}
+
+pub fn listen(s: State, mut sub: web.Subs<Msg>) {
+    sub.media("(prefers-reduced-motion: reduce)") { reduced => .Reduced(reduced) }
+    sub.intersect("demo-visibility", .Select(".doc"), threshold: 0.5) { e => .DemoVisible(e.visible) }
+    sub.fonts_ready("animation-fonts", .FontsReady)
+    sub.resize("animation-resize", .Doc("body")) { e => .Resize(e) }
+    sub.window_scroll { e => .Scroll(e) }
+    sub.viewport("animation-viewport") { e => .Viewport(e) }
+    sub.measured("animation-main") { r => .Measured("main", r) }
+    sub.measured("animation-hero") { r => .Measured("hero", r) }
+    sub.measured("animation-title") { r => .Measured("title", r) }
+    sub.measured("animation-pool") { r => .Measured("pool", r) }
+    sub.measured_all("animation-knots") { move rects => .KnotsMeasured(rects) }
+    sub.intersect("drips-visibility", .Select(".drips")) { e => .CanvasVisible(0u8, e.visible) }
+    sub.intersect("vein-visibility", .Select(".vein")) { e => .CanvasVisible(1u8, e.visible) }
+    sub.intersect("pool-visibility", .Select(".pool canvas.blood")) { e => .CanvasVisible(2u8, e.visible) }
+    if animation_active(s) {
+        sub.animation_frame { e => .AnimationFrame(e) }
+    }
+    if s.demo_started && !s.reduced && s.demo_phase == 1u8 {
+        sub.after("demo-${s.demo_line}-${s.demo_char}", std.time.millis(38), .DemoTick)
+    } else if s.demo_started && !s.reduced && s.demo_phase == 2u8 {
+        sub.after("demo-${s.demo_line}-settle", std.time.millis(320), .DemoSettle)
+    }
+}
+
+priv fn svg_path(mut v: web.View<Msg>, fill: str, d: str) {
+    v.el("path") { v =>
+        v.attr("fill", fill)
+        v.attr("d", d)
+    }
+}
+
+priv fn logo(mut v: web.View<Msg>) {
+    v.el("svg", decorative: true) { v =>
+        v.attr("viewBox", "0 0 152 207")
+        svg_path(mut v, "#dc1f3a", "M0 0H24V150H0ZM32 0H152V168A11 11 0 0 1 130 168V156A7 7 0 0 0 116 156V194A13 13 0 0 1 90 194V158A8 8 0 0 0 74 158V172A11 11 0 0 1 52 172V150H32Z")
+        svg_path(mut v, "#f2f2f2", "M54 30H130V70H54Z")
+        svg_path(mut v, "#0a0a0a", "M64 42H120V48H64ZM64 54H100V60H64Z")
+    }
+}
+
+priv fn draw_demo_final(german: bool, line: u64, hidden: bool, mut v: web.View<Msg>) {
+    if line == 0u64 {
+        v.el("b", class: demo_class(line, false), hidden: hidden) { v =>
+            v.attr("data-md", demo_md(german, line))
+            v.text(if german { "Ideen Garten" } else { "Garden ideas" })
+        }
+    } else if line == 1u64 {
+        v.span(hidden: hidden) { v =>
+            v.attr("data-md", demo_md(german, line))
+            v.text(if german { "Ein neues Hochbeet und " } else { "A new raised bed and " })
+            v.strong { v => v.text(if german { "frische Kräuter" } else { "fresh herbs" }) }
+            v.text(".")
+        }
+    } else if line == 2u64 {
+        v.el("b", class: demo_class(line, false), hidden: hidden) { v =>
+            v.attr("data-md", demo_md(german, line))
+            v.text(if german { "Hochbeet" } else { "Raised bed" })
+        }
+    } else if line == 3u64 {
+        v.span(class: "done", hidden: hidden) { v =>
+            v.attr("data-md", demo_md(german, line))
+            v.text(if german { "Standort festlegen" } else { "Choose a spot" })
+        }
+    } else if line == 4u64 {
+        v.span(class: "done", hidden: hidden) { v =>
+            v.attr("data-md", demo_md(german, line))
+            v.text(if german { "Material besorgen" } else { "Get the materials" })
+        }
+    } else if line == 5u64 {
+        v.span(class: "open", hidden: hidden) { v =>
+            v.attr("data-md", demo_md(german, line))
+            v.text(if german { "Bauanleitung prüfen" } else { "Check the instructions" })
+        }
+    } else if line == 6u64 {
+        v.el("b", class: demo_class(line, false), hidden: hidden) { v =>
+            v.attr("data-md", demo_md(german, line))
+            v.text(if german { "Kräuter" } else { "Herbs" })
+        }
+    } else if line == 7u64 {
+        v.span(hidden: hidden) { v =>
+            v.attr("data-md", demo_md(german, line))
+            v.text(if german { "Erde und " } else { "Mix soil and " })
+            v.el("i") { v => v.text("**") }
+            v.text(if german { "Kompost" } else { "compost" })
+            v.el("i") { v => v.text("**") }
+            v.text(if german { " mischen" } else { "" })
+            v.leaf("em")
+        }
+    }
+}
+
+priv fn draw_demo_raw(s: State, line: u64, mut v: web.View<Msg>) {
+    let md = demo_md(s.german, line)
+    let prefix = demo_prefix(md, s.demo_char)
+    let class = demo_class(line, true)
+    if line == 0u64 || line == 2u64 || line == 6u64 {
+        v.el("b", class: class, hidden: false) { v =>
+            v.attr("data-md", md.clone())
+            v.text(prefix)
+            v.leaf("em")
+        }
+    } else {
+        v.span(class: class, hidden: false) { v =>
+            v.attr("data-md", md.clone())
+            v.text(prefix)
+            v.leaf("em")
+        }
+    }
+}
+
+priv fn draw_demo(s: State, mut v: web.View<Msg>) {
+    let german = s.german
+    v.div(class: "app", role: "img", label: if german { "Entwurf der Version 0.2: links die Notizliste, rechts eine Notiz mit rotem Faden neben dem Text" } else { "Design for version 0.2: the note list on the left, a note with a red thread beside the text on the right" }) { v =>
+        v.div(class: "side") { v =>
+            v.el("b", class: "logo") { v => v.text("Blood Notes") }
+            v.span(class: "search") { v =>
+                v.text(if german { "suche " } else { "search " })
+                v.el("i") { v => v.text(if german { "strg+k" } else { "ctrl+k" }) }
+            }
+            v.span(class: "note on") { v =>
+                v.el("b") { v => v.text(if german { "Ideen Garten" } else { "Garden ideas" }) }
+                v.el("i") { v => v.text(if german { "Ideen und Pläne für den Garten" } else { "Ideas and plans for the garden" }) }
+            }
+            v.span(class: "note") { v =>
+                v.el("b") { v => v.text(if german { "Einkaufsliste" } else { "Shopping list" }) }
+                v.el("i") { v => v.text(if german { "Samen, Erde, Holz" } else { "Seeds, soil, wood" }) }
+            }
+            v.span(class: "note") { v =>
+                v.el("b") { v => v.text(if german { "Kompost" } else { "Compost" }) }
+                v.el("i") { v => v.text(if german { "Aufbau und Materialien" } else { "Structure and materials" }) }
+            }
+        }
+        v.div(class: "doc") { v =>
+            let animating = s.demo_started && !s.reduced && s.demo_phase != 3u8
+            for i in 0..8u64 {
+                if animating && i == s.demo_line {
+                    draw_demo_raw(s, i, mut v)
+                } else {
+                    draw_demo_final(german, i, animating && i > s.demo_line, mut v)
+                }
+            }
+        }
+    }
+}
+
+pub fn draw(s: State, mut v: web.View<Msg>) {
+    let german = s.german
+    v.div { v =>
+        v.on(web.POINTER_MOVE) { e => .Some(.Pointer(e)) }
+        v.link(if german { "#inhalt" } else { "#content" }, class: "skip") { v => v.text(if german { "Zum Inhalt" } else { "Skip to content" }) }
+    v.nav(class: "lang", label: if german { "Sprache" } else { "Language" }) { v =>
+        if german {
+            v.link("/", lang: "en") { v =>
+                v.attr("hreflang", "en")
+                v.text("English")
+            }
+            v.span { v => v.attr("aria-current", "page"); v.text("Deutsch") }
+        } else {
+            v.span { v => v.attr("aria-current", "page"); v.text("English") }
+            v.link("/de/", lang: "de") { v =>
+                v.attr("hreflang", "de")
+                v.text("Deutsch")
+            }
+        }
+    }
+    v.main(id: if german { "inhalt" } else { "content" }) { v =>
+        v.el("canvas", class: "vein", decorative: true) { v =>
+            v.attr("style", "width:60px;height:${s.main_box.height + 24.0}px")
+        }
+        v.section(id: "start", class: "knot") { v =>
+            v.el("canvas", class: "drips", decorative: true) { v =>
+                v.attr("style", "width:${s.hero_box.width}px;height:${s.hero_box.height + 70.0}px")
+            }
+            v.h1 { v =>
+                logo(mut v)
+                v.text("Blood Notes")
+            }
+            v.p(class: "lead") { v =>
+                v.text(if german { "Notizen für Windows und Linux. Sie liegen " } else { "Notes for Windows and Linux. They stay " })
+                v.mark { v => v.text(if german { "auf deinem Rechner" } else { "on your computer" }) }
+                v.text(if german { " und sonst nirgends. Kein Konto, keine Cloud." } else { " and nowhere else. No account, no cloud." })
+            }
+            v.p(class: "links") { v =>
+                v.link("https://github.com/exclude-barrier/blood-notes") { v => v.text(if german { "Quellcode auf GitHub" } else { "Source code on GitHub" }) }
+                v.link(if german { "#bauen" } else { "#build" }) { v => v.text(if german { "Selbst bauen" } else { "Build it yourself" }) }
+            }
+            v.p(class: "quiet") { v => v.text(if german { "Version 0.1. Fertige Downloads gibt es noch nicht, sie sind für 0.2 geplant." } else { "Version 0.1. There are no ready-made downloads yet, they are planned for 0.2." }) }
+        }
+        v.section(id: if german { "kann" } else { "features" }, class: "knot") { v =>
+            v.h2 { v => v.text(if german { "Was 0.1 kann" } else { "What 0.1 can do" }) }
+            v.ul(class: "tasks") { v =>
+                v.li { v => v.text(if german { "Notizen mit Titel, mehrzeiligem Text und Tags" } else { "Notes with a title, multi-line text and tags" }) }
+                v.li { v => v.text(if german { "Suche über Titel, Text und Tags" } else { "Search across titles, text and tags" }) }
+                v.li { v => v.text(if german { "Rückfrage, bevor ungespeicherte Änderungen verloren gehen, unter Windows auch beim Herunterfahren" } else { "Asks before unsaved changes are lost, on Windows even at shutdown" }) }
+                v.li { v => v.text(if german { "Sicherungskopie vor jedem Speichern" } else { "Keeps a backup copy before every save" }) }
+                v.li { v => v.text(if german { "Ist die Datei beschädigt oder von außen geändert, wird sie nicht überschrieben" } else { "Never overwrites a file that is damaged or was changed by another program" }) }
+            }
+        }
+        v.section(id: if german { "entwurf" } else { "design" }, class: "knot") { v =>
+            v.h2 { v => v.text(if german { "Woran wir bauen: 0.2" } else { "What we are building: 0.2" }) }
+            v.p { v =>
+                v.text(if german { "Markdown erscheint beim Schreiben schon fertig gesetzt. Nur der Absatz mit dem Cursor zeigt seine Zeichen. Jede Notiz wird eine normale " } else { "Markdown looks finished while you write. Only the paragraph with the cursor shows its symbols. Every note becomes a plain " })
+                v.code { v => v.text(".md") }
+                v.text(if german { ", die auch andere Programme öffnen." } else { " file that other programs can open too." })
+            }
+            v.figure { v =>
+                draw_demo(s, mut v)
+                v.figcaption { v => v.text(if german { "Entwurf, noch kein Bildschirmfoto. Der rote Faden hat an jeder Überschrift einen Knoten, ein Klick springt dorthin." } else { "A design, not a screenshot yet. The red thread has a knot at every heading, and a click jumps there." }) }
+            }
+        }
+        v.section(id: if german { "bauen" } else { "build" }, class: "knot") { v =>
+            v.h2 { v => v.text(if german { "Selbst bauen" } else { "Build it yourself" }) }
+            v.p { v =>
+                v.text(if german { "Unter Windows 10 oder 11 brauchst du " } else { "On Windows 10 or 11 you need " })
+                v.link("https://github.com/anomalyco/blood") { v => v.text("Blood 0.0.30") }
+                v.text(if german { ", LLVM und die Visual Studio Build Tools. Die Pakete für Linux stehen in der " } else { ", LLVM and the Visual Studio Build Tools. The packages for Linux are listed in the " })
+                v.link(if german { "https://github.com/exclude-barrier/blood-notes/blob/main/README.de.md" } else { "https://github.com/exclude-barrier/blood-notes#build-and-run" }) { v => v.text(if german { "README" } else { "README" }) }
+                v.text(if german { "." } else { "." })
+            }
+            v.pre { v =>
+                v.attr("tabindex", "0")
+                v.code { v => v.text("git clone https://github.com/exclude-barrier/blood-notes\ncd blood-notes\nblood test\nblood build --release blood_notes.main -o blood-notes.exe\n# Linux: -o blood-notes") }
+            }
+            v.p(class: "quiet") { v => v.text(if german { "Blood ist pre-alpha und unter Windows experimentell. Unter Linux ist die App bisher nur automatisch auf Ubuntu 24.04 getestet. Halte von wichtigen Notizen eine eigene Kopie." } else { "Blood is pre-alpha and experimental on Windows. On Linux the app has only been tested automatically on Ubuntu 24.04. Keep your own copy of important notes." }) }
+        }
+        v.section(id: if german { "lizenz" } else { "license" }, class: "knot") { v =>
+            v.h2 { v => v.text(if german { "Lizenz" } else { "License" }) }
+            v.p { v =>
+                v.text(if german { "Blood Notes ist quelloffen unter der " } else { "Blood Notes is open source under the " })
+                v.link("https://github.com/exclude-barrier/blood-notes/blob/main/LICENSE") { v => v.text(if german { "MIT-Lizenz" } else { "MIT license" }) }
+                v.text(if german { ". Das Projekt ist unabhängig und gehört nicht zu Anomaly, den Entwicklern der Sprache Blood." } else { ". It is an independent project and not part of Anomaly, the makers of the Blood language." })
+            }
+            v.p(class: "quiet") { v =>
+                v.text(if german { "Diese Seite setzt keine Cookies und lädt nichts von fremden Servern. Schriften: OpenMono Kinky und Anton, beide unter der " } else { "This page sets no cookies and loads nothing from other servers. Fonts: OpenMono Kinky and Anton, both under the " })
+                v.link("/fonts/OFL.txt") { v => v.text("SIL Open Font License") }
+                v.text(if german { "." } else { "." })
+            }
+        }
+    }
+    v.div(class: "pool") { v =>
+        v.el("canvas", class: "blood", decorative: true) { v =>
+            v.attr("style", "width:${s.pool_box.width}px;height:${s.pool_box.height}px")
+        }
+    }
+    }
+}
+
+pub fn app() -> web.App<State, Msg, Props> {
+    web.App.from("blood_notes_website.island", init, draw, on).on_mount(on_mount).listen(listen)
+}
+
+@export("bw_call")
+pub fn bw_call(op: u32, h: u64, arg: u32, input: [u8], mut out: [u8]) -> u64 {
+    web.host.dispatch_prod(app(), op, h, arg, input, mut out)
+}

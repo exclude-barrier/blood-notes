@@ -1,0 +1,63 @@
+namespace blood_notes_website.site
+
+pub fn draw_page(german: bool, mut v: web.View<()>) {
+    let props = blood_notes_website.island.Props { german: german }
+    v.mount(web.App.with(blood_notes_website.island.app(), props))
+}
+
+priv fn run_build() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let args = std.os.args()
+    let out_dir = if args.len() > 0u64 { args[0].clone() } else { "target/dist" }
+    let site = web.build.Site.new(out_dir)
+    site.clean = true
+    site.check_html = true
+    site.origin = "https://bloodnotes.cloudfiebig.de"
+    let css_url = site.add_asset("styles.css", "site/styles.css")?
+    site.add_raw_file("fonts/kinky-regular.woff2", "site/fonts/kinky-regular.woff2")?
+    site.add_raw_file("fonts/kinky-bold.woff2", "site/fonts/kinky-bold.woff2")?
+    site.add_raw_file("fonts/kinky-condensed.woff2", "site/fonts/kinky-condensed.woff2")?
+    site.add_raw_file("fonts/anton.woff2", "site/fonts/anton.woff2")?
+    site.add_raw_file("fonts/OFL.txt", "site/fonts/OFL.txt")?
+    site.add_raw_file("favicon.svg", "public/favicon.svg")?
+    site.add_island("blood_notes_website.island", "target/island.wasm")?
+    let canvas_url = site.add_asset("blood-canvas2d.min.js", "site/blood-canvas2d.min.js")?
+    let en_head = web.Head {
+        title: "Blood Notes: notes for Windows and Linux, written in Blood",
+        description: "A local notes app for Windows and Linux. No account, no cloud, open source under the MIT license.",
+        canonical: site.canonical("/"),
+        lang: "en",
+        styles: [css_url.clone()],
+        icon: "/favicon.svg",
+        theme_color: "#0a0a0a",
+        preload_fonts: ["/fonts/kinky-regular.woff2"],
+        more: [web.Head.Tag.script(canvas_url.clone(), true)],
+    }
+    let de_head = web.Head {
+        title: "Blood Notes: Notizen für Windows und Linux, geschrieben in Blood",
+        description: "Eine lokale Notizen-App für Windows und Linux. Ohne Konto, ohne Cloud, quelloffen unter MIT-Lizenz.",
+        canonical: site.canonical("/de/"),
+        lang: "de",
+        styles: [css_url.clone()],
+        icon: "/favicon.svg",
+        theme_color: "#0a0a0a",
+        preload_fonts: ["/fonts/kinky-regular.woff2"],
+        more: [web.Head.Tag.script(canvas_url.clone(), true)],
+    }
+    site.add_page("/", en_head) { v => draw_page(false, mut v) }
+    site.add_page("/de/", de_head) { v => draw_page(true, mut v) }
+    let rep = site.build()?
+    std.sys.Stdio.write_out(rep.format_table())?
+    true
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let ok = try { run_build()? } catch {
+            e => {
+                std.sys.Stdio.eprintln("Blood Notes website build failed: ${e}")
+                false
+            }
+        }
+        if ok { 0u8 } else { 1u8 }
+    }
+}
