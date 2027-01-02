@@ -28,7 +28,7 @@
   <h1><svg viewBox="0 0 152 207" aria-hidden="true"><path fill="#dc1f3a" d="M0 0H24V150H0ZM32 0H152V168A11 11 0 0 1 130 168V156A7 7 0 0 0 116 156V194A13 13 0 0 1 90 194V158A8 8 0 0 0 74 158V172A11 11 0 0 1 52 172V150H32Z"/><path fill="#f2f2f2" d="M54 30H130V70H54Z"/><path fill="#0a0a0a" d="M64 42H120V48H64ZM64 54H100V60H64Z"/></svg>Blood Notes</h1>
   <p class="lead">Notizen für Windows und Linux. Sie liegen <mark>auf deinem Rechner</mark> und sonst nirgends. Kein Konto, keine Cloud.</p>
   <p class="links"><a href="https://github.com/exclude-barrier/blood-notes">Quellcode auf GitHub</a><a href="#bauen">Selbst bauen</a></p>
-  <p class="quiet">Version 0.1. Fertige Downloads gibt es noch nicht, sie sind für 0.2 geplant.</p>
+  <p class="quiet">Veröffentlichte Version 0.1. Version 0.2 ist in Arbeit. Fertige Downloads gibt es noch nicht.</p>
 </section>
 
 <section id="kann" class="knot">
@@ -39,12 +39,13 @@
     <li>Rückfrage, bevor ungespeicherte Änderungen verloren gehen, unter Windows auch beim Herunterfahren</li>
     <li>Sicherungskopie vor jedem Speichern</li>
     <li>Ist die Datei beschädigt oder von außen geändert, wird sie nicht überschrieben</li>
+    <li>Deutsch oder Englisch, je nach Systemsprache</li>
   </ul>
 </section>
 
 <section id="entwurf" class="knot">
   <h2>Woran wir bauen: 0.2</h2>
-  <p>Markdown erscheint beim Schreiben schon fertig gesetzt. Nur der Absatz mit dem Cursor zeigt seine Zeichen. Jede Notiz wird eine normale <code>.md</code>-Datei, die auch andere Programme öffnen.</p>
+  <p>Markdown erscheint beim Schreiben schon fertig gesetzt. Nur der Absatz mit dem Cursor zeigt seine Zeichen, Aufgaben lassen sich anklicken. Neben dem Text hat ein roter Faden an jeder Überschrift einen Knoten, ein Klick springt dorthin. Jede Notiz wird eine normale <code>.md</code>-Datei, die auch andere Programme öffnen. Die App speichert nach zwei Sekunden von selbst, beim Notizwechsel und beim Schließen. Gelöschte Notizen wandern in den Ordner <code>.trash</code>. Suchen und Ersetzen in der Notiz gehört zu dieser Arbeit. <code>Strg+K</code>, die Wortzahl und fertige Downloads fehlen noch.</p>
   <figure>
     <div class="app" role="img" aria-label="Entwurf der Version 0.2: links die Notizliste, rechts eine Notiz mit rotem Faden neben dem Text">
       <div class="side">

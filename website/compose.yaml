@@ -6,6 +6,7 @@ services:
     container_name: bloodnotes-web
     restart: unless-stopped
     volumes:
+      # Live liefert weiter public. Wasm lokal: compose.wasm.yaml mountet target/dist.
       - ./public:/usr/share/nginx/html:ro
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
     networks: [proxy]

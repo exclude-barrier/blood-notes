@@ -16,6 +16,19 @@ test "App wird als Blood-Notes-Island gemountet" {
     assert html.contains("data-bw-island=\"blood_notes_website.island\"")
 }
 
+test "Island-Text nennt 0.1 als veröffentlicht und 0.2 als in Arbeit" {
+    let en = web.render_view<()> { v => v.mount(web.App.with(app(), Props {})) }
+    let de = web.render_view<()> { v => v.mount(web.App.with(app(), Props { german: true })) }
+    assert en.contains("Published version 0.1. Version 0.2 is in progress.")
+    assert de.contains("Veröffentlichte Version 0.1. Version 0.2 ist in Arbeit.")
+    assert en.contains("Find and replace inside a note is part of this work.")
+    assert de.contains("Suchen und Ersetzen in der Notiz gehört zu dieser Arbeit.")
+    assert en.contains("the word count and ready-made downloads are still missing.")
+    assert de.contains("die Wortzahl und fertige Downloads fehlen noch.")
+    assert !en.contains("cloudfiebig")
+    assert !de.contains("cloudfiebig")
+}
+
 test "Demo-Präfix zählt Unicode-Zeichen statt Bytes" {
     assert demo_prefix("äPFEL", 2) == "äP"
     assert demo_prefix("A**B**", 3) == "A**"

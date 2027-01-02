@@ -28,7 +28,7 @@
   <h1><svg viewBox="0 0 152 207" aria-hidden="true"><path fill="#dc1f3a" d="M0 0H24V150H0ZM32 0H152V168A11 11 0 0 1 130 168V156A7 7 0 0 0 116 156V194A13 13 0 0 1 90 194V158A8 8 0 0 0 74 158V172A11 11 0 0 1 52 172V150H32Z"/><path fill="#f2f2f2" d="M54 30H130V70H54Z"/><path fill="#0a0a0a" d="M64 42H120V48H64ZM64 54H100V60H64Z"/></svg>Blood Notes</h1>
   <p class="lead">Notes for Windows and Linux. They stay <mark>on your computer</mark> and nowhere else. No account, no cloud.</p>
   <p class="links"><a href="https://github.com/exclude-barrier/blood-notes">Source code on GitHub</a><a href="#build">Build it yourself</a></p>
-  <p class="quiet">Version 0.1. There are no ready-made downloads yet, they are planned for 0.2.</p>
+  <p class="quiet">Published version 0.1. Version 0.2 is in progress. There are no ready-made downloads yet.</p>
 </section>
 
 <section id="features" class="knot">
@@ -39,12 +39,13 @@
     <li>Asks before unsaved changes are lost, on Windows even at shutdown</li>
     <li>Keeps a backup copy before every save</li>
     <li>Never overwrites a file that is damaged or was changed by another program</li>
+    <li>German or English, depending on the system language</li>
   </ul>
 </section>
 
 <section id="design" class="knot">
   <h2>What we are building: 0.2</h2>
-  <p>Markdown looks finished while you write. Only the paragraph with the cursor shows its symbols. Every note becomes a plain <code>.md</code> file that other programs can open too.</p>
+  <p>Markdown looks finished while you write. Only the paragraph with the cursor shows its symbols, and tasks can be ticked with a click. A red thread beside the text has a knot at every heading, and a click jumps there. Every note becomes a plain <code>.md</code> file that other programs can open too. The app saves by itself after two seconds, when you switch notes and when you close it. Deleted notes move to the <code>.trash</code> folder. Find and replace inside a note is part of this work. <code>Ctrl+K</code>, the word count and ready-made downloads are still missing.</p>
   <figure>
     <div class="app" role="img" aria-label="Design for version 0.2: the note list on the left, a note with a red thread beside the text on the right">
       <div class="side">

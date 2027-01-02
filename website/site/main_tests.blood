@@ -10,3 +10,16 @@ test "englische und deutsche Seiten nutzen das Island ohne alte Skripte" {
     assert !de.contains("/blood.js")
     assert !de.contains("/demo.js")
 }
+
+test "Seiten nennen bloodnotes.app und den aktuellen Versionsstand" {
+    let en = web.render_view<()> { v => draw_page(false, mut v) }
+    let de = web.render_view<()> { v => draw_page(true, mut v) }
+    assert en.contains("Published version 0.1. Version 0.2 is in progress.")
+    assert de.contains("Veröffentlichte Version 0.1. Version 0.2 ist in Arbeit.")
+    assert en.contains("Find and replace inside a note is part of this work.")
+    assert de.contains("Suchen und Ersetzen in der Notiz gehört zu dieser Arbeit.")
+    assert en.contains("ready-made downloads are still missing")
+    assert de.contains("fertige Downloads fehlen noch")
+    assert !en.contains("cloudfiebig")
+    assert !de.contains("cloudfiebig")
+}

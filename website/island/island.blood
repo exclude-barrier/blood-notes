@@ -532,7 +532,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                 v.link("https://github.com/exclude-barrier/blood-notes") { v => v.text(if german { "Quellcode auf GitHub" } else { "Source code on GitHub" }) }
                 v.link(if german { "#bauen" } else { "#build" }) { v => v.text(if german { "Selbst bauen" } else { "Build it yourself" }) }
             }
-            v.p(class: "quiet") { v => v.text(if german { "Version 0.1. Fertige Downloads gibt es noch nicht, sie sind für 0.2 geplant." } else { "Version 0.1. There are no ready-made downloads yet, they are planned for 0.2." }) }
+            v.p(class: "quiet") { v => v.text(if german { "Veröffentlichte Version 0.1. Version 0.2 ist in Arbeit. Fertige Downloads gibt es noch nicht." } else { "Published version 0.1. Version 0.2 is in progress. There are no ready-made downloads yet." }) }
         }
         v.section(id: if german { "kann" } else { "features" }, class: knot_class(1u64, s.thread_now)) { v =>
             v.h2 { v => v.text(if german { "Was 0.1 kann" } else { "What 0.1 can do" }) }
@@ -542,14 +542,19 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                 v.li { v => v.text(if german { "Rückfrage, bevor ungespeicherte Änderungen verloren gehen, unter Windows auch beim Herunterfahren" } else { "Asks before unsaved changes are lost, on Windows even at shutdown" }) }
                 v.li { v => v.text(if german { "Sicherungskopie vor jedem Speichern" } else { "Keeps a backup copy before every save" }) }
                 v.li { v => v.text(if german { "Ist die Datei beschädigt oder von außen geändert, wird sie nicht überschrieben" } else { "Never overwrites a file that is damaged or was changed by another program" }) }
+                v.li { v => v.text(if german { "Deutsch oder Englisch, je nach Systemsprache" } else { "German or English, depending on the system language" }) }
             }
         }
         v.section(id: if german { "entwurf" } else { "design" }, class: knot_class(2u64, s.thread_now)) { v =>
             v.h2 { v => v.text(if german { "Woran wir bauen: 0.2" } else { "What we are building: 0.2" }) }
             v.p { v =>
-                v.text(if german { "Markdown erscheint beim Schreiben schon fertig gesetzt. Nur der Absatz mit dem Cursor zeigt seine Zeichen. Jede Notiz wird eine normale " } else { "Markdown looks finished while you write. Only the paragraph with the cursor shows its symbols. Every note becomes a plain " })
+                v.text(if german { "Markdown erscheint beim Schreiben schon fertig gesetzt. Nur der Absatz mit dem Cursor zeigt seine Zeichen, Aufgaben lassen sich anklicken. Neben dem Text hat ein roter Faden an jeder Überschrift einen Knoten, ein Klick springt dorthin. Jede Notiz wird eine normale " } else { "Markdown looks finished while you write. Only the paragraph with the cursor shows its symbols, and tasks can be ticked with a click. A red thread beside the text has a knot at every heading, and a click jumps there. Every note becomes a plain " })
                 v.code { v => v.text(".md") }
-                v.text(if german { ", die auch andere Programme öffnen." } else { " file that other programs can open too." })
+                v.text(if german { "-Datei, die auch andere Programme öffnen. Die App speichert nach zwei Sekunden von selbst, beim Notizwechsel und beim Schließen. Gelöschte Notizen wandern in den Ordner " } else { " file that other programs can open too. The app saves by itself after two seconds, when you switch notes and when you close it. Deleted notes move to the " })
+                v.code { v => v.text(".trash") }
+                v.text(if german { ". Suchen und Ersetzen in der Notiz gehört zu dieser Arbeit. " } else { " folder. Find and replace inside a note is part of this work. " })
+                v.code { v => v.text(if german { "Strg+K" } else { "Ctrl+K" }) }
+                v.text(if german { ", die Wortzahl und fertige Downloads fehlen noch." } else { ", the word count and ready-made downloads are still missing." })
             }
             v.figure { v =>
                 draw_demo(s, mut v)

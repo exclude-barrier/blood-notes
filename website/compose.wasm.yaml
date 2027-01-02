@@ -1,0 +1,7 @@
+# Lokaler Wasm-Stand. Live mountet weiter compose.yaml mit public.
+# Start nur lokal: docker compose -f compose.yaml -f compose.wasm.yaml up
+services:
+  web:
+    volumes:
+      - ./target/dist:/usr/share/nginx/html:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
