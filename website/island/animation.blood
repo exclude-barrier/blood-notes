@@ -5,6 +5,24 @@ priv const ANIM_LIGHT: str = "#ff8494"
 priv const ANIM_DARK: str = "#5c0c18"
 priv const ANIM_POOL_GAP: f32 = 6.0
 priv const ANIM_POOL_LEVEL: f32 = 170.0
+priv const TITLE_INK_EM: f32 = 104.0
+priv const TITLE_INK_WIDTH: f32 = 502.234375
+priv const TITLE_RANGE_ABOVE: f32 = 26.0
+// Anton 104px hang points from BLOOD NOTES: x, baseline-relative y, span.
+priv const TITLE_INK: [f32; 171] = [
+    11.0, 122.0, 7.0, 13.0, 122.0, 9.0, 15.0, 122.0, 11.0, 17.0, 122.0, 13.0, 19.0, 122.0, 13.0,
+    21.0, 122.0, 13.0, 23.0, 122.0, 13.0, 25.0, 122.0, 11.0, 27.0, 122.0, 9.0, 29.0, 122.0, 7.0,
+    61.0, 122.0, 7.0, 63.0, 122.0, 9.0, 65.0, 122.0, 11.0, 67.0, 122.0, 13.0, 69.0, 122.0, 13.0,
+    71.0, 122.0, 13.0, 73.0, 122.0, 13.0, 75.0, 122.0, 13.0, 77.0, 122.0, 12.0, 79.0, 122.0, 10.0,
+    81.0, 122.0, 8.0, 115.0, 123.0, 8.0, 117.0, 123.0, 7.0, 165.0, 123.0, 7.0, 167.0, 123.0, 8.0,
+    203.0, 122.0, 7.0, 205.0, 122.0, 9.0, 207.0, 122.0, 11.0, 209.0, 122.0, 13.0, 211.0, 122.0, 13.0,
+    213.0, 122.0, 13.0, 215.0, 122.0, 13.0, 217.0, 122.0, 11.0, 219.0, 122.0, 9.0, 221.0, 122.0, 7.0,
+    279.0, 122.0, 7.0, 281.0, 122.0, 7.0, 305.0, 122.0, 7.0, 307.0, 122.0, 8.0, 343.0, 123.0, 7.0,
+    345.0, 123.0, 8.0, 389.0, 122.0, 7.0, 391.0, 122.0, 8.0, 423.0, 122.0, 7.0, 425.0, 122.0, 9.0,
+    427.0, 122.0, 11.0, 429.0, 122.0, 13.0, 431.0, 122.0, 13.0, 433.0, 122.0, 13.0, 435.0, 122.0, 13.0,
+    437.0, 122.0, 13.0, 439.0, 122.0, 12.0, 441.0, 122.0, 10.0, 443.0, 122.0, 8.0, 477.0, 123.0, 8.0,
+    479.0, 123.0, 9.0, 481.0, 123.0, 7.0,
+]
 
 @derive(Copy, Eq, Show, Default, web.Wire)
 pub struct TitleSite {
@@ -76,6 +94,8 @@ pub struct AnimationState {
     pub title_h: f32 = 0.0
     pub title_box_w: f32 = 0.0
     pub title_box_h: f32 = 0.0
+    pub title_box_l: f32 = 0.0
+    pub title_box_t: f32 = 0.0
     pub title_sites: Vec<TitleSite> = []
     pub title_drips: Vec<TitleDrip> = []
     pub falling: Vec<FallingDrop> = []
@@ -106,6 +126,7 @@ priv fn animation_boxes_valid(s: State) -> bool {
     s.main_box.width > 0.0 && s.main_box.height > 0.0 &&
         s.hero_box.width > 0.0 && s.hero_box.height > 0.0 &&
         s.pool_box.width > 0.0 && s.pool_box.height > 0.0 &&
+        s.title_box.width > 0.0 && s.title_box.height > 0.0 &&
         !s.centers.is_empty()
 }
 
@@ -120,7 +141,7 @@ pub fn animation_random(mut s: State, min: f32, max: f32) -> f32 {
     let b = a ^ (a << 25u64)
     let next = b ^ (b >> 27u64)
     s.anim.seed = next
-    let unit = ((next >> 11u64) & 0x000fffffffffffffu64).to_f32() / 9007199254740992.0
+    let unit = ((next >> 11u64) & 0x001fffffffffffffu64).to_f32() / 9007199254740992.0
     min + unit * (max - min)
 }
 
@@ -133,30 +154,29 @@ priv fn animation_title_sites(mut s: State) {
     s.anim.title_sites = []
     let hero = s.hero_box
     let title = s.title_box
-    let unit = if title.height > 0.0 {
-        std.f32.clamp(title.height / 104.0, 0.35, 1.5)
-    } else {
-        std.f32.clamp(hero.height / 300.0, 0.5, 1.5)
-    }
-    let text_left = if title.width > 0.0 { title.left - hero.left + title.height * 1.05 } else { hero.width * 0.22 }
-    let text_width = if title.width > 0.0 {
-        std.f32.max(40.0, title.width - title.height * 1.05)
-    } else {
-        std.f32.max(40.0, hero.width * 0.62)
-    }
-    let y = if title.height > 0.0 { title.top - hero.top + title.height * 0.95 } else { hero.height * 0.55 }
-    let count = std.num.max(2u64, (text_width / (24.0 * unit)).to_u64())
-    let step = text_width / count.to_f32()
-    for i in 0..count {
-        let x = text_left + (i.to_f32() + 0.5) * step
-        if x >= 0.0 && x <= hero.width {
-            s.anim.title_sites.push(TitleSite { x, y, span: 8.0 * unit })
-        }
-    }
-    s.anim.title_unit = unit
-    s.anim.title_limit = std.num.max(2u64, (text_width / 90.0).to_u64())
     s.anim.title_box_w = title.width
     s.anim.title_box_h = title.height
+    s.anim.title_box_l = title.left
+    s.anim.title_box_t = title.top
+    if title.width <= 0.0 || title.height <= 0.0 {
+        s.anim.title_unit = 1.0
+        s.anim.title_limit = 2u64
+        return
+    }
+    let x_scale = title.width / TITLE_INK_WIDTH
+    let y_scale = title.height / TITLE_INK_EM
+    let unit = y_scale
+    let i = 0u64
+    while i + 2u64 < TITLE_INK.len() {
+        let x = title.left - hero.left + TITLE_INK[i] * x_scale
+        let y = title.top - hero.top + (TITLE_INK[i + 1u64] - TITLE_RANGE_ABOVE) * y_scale
+        if x >= 0.0 && x <= hero.width {
+            s.anim.title_sites.push(TitleSite { x, y, span: TITLE_INK[i + 2u64] * x_scale })
+        }
+        i = i + 3u64
+    }
+    s.anim.title_unit = unit
+    s.anim.title_limit = std.num.max(2u64, std.f32.round(title.width / 90.0).to_u64())
 }
 
 priv fn animation_prepare(mut s: State) {
@@ -171,6 +191,7 @@ priv fn animation_prepare(mut s: State) {
     let title_h = s.hero_box.height + 70.0
     if s.anim.title_w != s.hero_box.width || s.anim.title_h != title_h ||
         s.anim.title_box_w != s.title_box.width || s.anim.title_box_h != s.title_box.height ||
+        s.anim.title_box_l != s.title_box.left || s.anim.title_box_t != s.title_box.top ||
         s.anim.title_sites.is_empty() {
         s.anim.title_w = s.hero_box.width
         s.anim.title_h = title_h
@@ -200,6 +221,9 @@ priv fn animation_prepare(mut s: State) {
 priv fn animation_title_start(mut s: State) {
     if s.anim.title_sites.is_empty() { return }
     let unit = s.anim.title_unit
+    let title = s.title_box
+    let near = s.pointer_y > title.top - 30.0 && s.pointer_y < title.top + title.height + 60.0
+    let px = s.pointer_x - s.hero_box.left
     let free: Vec<TitleSite> = []
     for site in s.anim.title_sites {
         let ok = true
@@ -209,11 +233,18 @@ priv fn animation_title_start(mut s: State) {
         if ok { free.push(site) }
     }
     if free.is_empty() { return }
-    let site = if free.len() == 1u64 {
-        free[0u64]
+    let close: Vec<TitleSite> = []
+    if near {
+        for site in free {
+            if std.f32.abs(site.x - px) < 50.0 * unit { close.push(site) }
+        }
+    }
+    let pool = if close.is_empty() { free } else { close }
+    let site = if pool.len() == 1u64 {
+        pool[0u64]
     } else {
-        let pick = std.num.min(animation_random(mut s, 0.0, free.len().to_f32()).to_u64(), free.len() - 1u64)
-        free[pick]
+        let pick = std.num.min(animation_random(mut s, 0.0, pool.len().to_f32()).to_u64(), pool.len() - 1u64)
+        pool[pick]
     }
     s.anim.title_drips.push(TitleDrip {
         x: site.x, y: site.y, span: site.span, l: 0.0,
@@ -224,16 +255,16 @@ priv fn animation_title_start(mut s: State) {
 
 priv fn animation_title_half(d: TitleDrip, y: f32, unit: f32) -> f32 {
     let neck = d.w * (0.62 - 0.5 * d.q * d.q)
-    let tip = std.f32.max(0.01, if d.torn > 0.0 { neck * 1.3 } else { d.w * (0.6 + 0.5 * d.q) })
-    let from = std.f32.max(0.01, d.l - std.f32.min(d.l / 2.0, tip))
+    let tip = std.f32.min(d.l / 2.0, std.f32.max(0.01, if d.torn > 0.0 { neck * 1.3 } else { d.w * (0.6 + 0.5 * d.q) }))
+    let from = std.f32.max(0.01, d.l - tip)
     let flare = std.f32.min(d.l, 13.0 * unit)
     let shoulder = std.f32.min(d.w * 1.5, d.span - neck) * std.f32.min(1.0, d.l / (8.0 * unit))
-    let close_y = std.f32.max(0.0, y - d.y)
-    let close = if close_y > from {
-        (std.f32.max(0.0, 1.0 - ((close_y - from) / tip) * ((close_y - from) / tip))).sqrt()
+    let relative_y = std.f32.max(0.0, y - d.y)
+    let close = if relative_y > from {
+        (std.f32.max(0.0, 1.0 - ((relative_y - from) / tip) * ((relative_y - from) / tip))).sqrt()
     } else { 1.0 }
-    let up = if y < flare { shoulder * (1.0 - y / flare) * (1.0 - y / flare) } else { 0.0 }
-    let t = std.f32.clamp((from - y) / (tip * 3.4), 0.0, 1.0)
+    let up = if relative_y < flare { shoulder * (1.0 - relative_y / flare) * (1.0 - relative_y / flare) } else { 0.0 }
+    let t = std.f32.clamp((from - relative_y) / (tip * 3.4), 0.0, 1.0)
     let bulb = neck + (tip - neck) * (1.0 - t * t * (3.0 - 2.0 * t))
     std.f32.max(std.f32.min(neck, d.l) + up, bulb) * close
 }
@@ -287,7 +318,7 @@ priv fn animation_title_step(mut s: State, dt: f32) -> web.Canvas2d {
     c.size(s.anim.title_w, s.anim.title_h, std.f32.min(s.dpr, 2.0))
     c.clear_rect(0.0, 0.0, s.anim.title_w, s.anim.title_h)
     c.fill_style(ANIM_RED)
-    let over = s.pointer_y > s.hero_box.top - 30.0 && s.pointer_y < s.hero_box.top + s.hero_box.height + 60.0
+    let over = s.pointer_y > s.title_box.top - 30.0 && s.pointer_y < s.title_box.top + s.title_box.height + 60.0
     s.anim.title_pause -= dt * (if over { 3.0 } else { 1.0 })
     if s.anim.title_pause < 0.0 {
         s.anim.title_pause = animation_random(mut s, 0.35, 0.95)

@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://bloodnotes.cloudfiebig.de/"><img src="docs/images/banner.svg" alt="Blood Notes" width="100%"></a>
+  <a href="https://bloodnotes.app/"><img src="docs/images/banner.svg" alt="Blood Notes" width="100%"></a>
 </p>
 
 <p align="center">

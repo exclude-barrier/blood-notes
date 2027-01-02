@@ -11,6 +11,7 @@ priv fn animation_test_state() -> State {
         body_height: 1200.0,
         main_box: AnimBox { left: 100.0, top: 0.0, width: 800.0, height: 1000.0 },
         hero_box: AnimBox { left: 100.0, top: 0.0, width: 800.0, height: 300.0 },
+        title_box: AnimBox { left: 205.71875, top: 40.0, width: 502.234375, height: 104.0 },
         pool_box: AnimBox { left: 100.0, top: 1000.0, width: 800.0, height: 330.0 },
         centers: [100.0, 300.0, 500.0],
         scroll_h: 1500.0,
@@ -37,6 +38,31 @@ test "Reduced motion erzeugt keine Animationsframes oder Canvas-Puffer" {
     assert frame.drips.is_empty()
     assert frame.vein.is_empty()
     assert frame.pool.is_empty()
+}
+
+test "Zufallsbereich nutzt den vollen 53-Bit-Bereich" {
+    let s = animation_test_state()
+    s.anim.seed = 0x9e3779b97f4a7c15u64
+    let sum: f32 = 0.0
+    let high = false
+    for _ in 0..512u64 {
+        let value = animation_random(mut s, 0.0, 1.0)
+        sum += value
+        if value > 0.75 { high = true }
+    }
+    assert high
+    assert sum / 512.0 > 0.4
+    assert sum / 512.0 < 0.6
+}
+
+test "Titel-Tropfen nutzen relative Y-Koordinate und begrenzte Spitze" {
+    let d = TitleDrip { y: 100.0, l: 40.0, w: 4.0, span: 20.0, q: 0.0, torn: 0.0 }
+    let relative = animation_title_half(d, 110.0, 1.0)
+    assert std.f32.abs(relative - 2.7995266) < 0.0001
+
+    let short = TitleDrip { y: 100.0, l: 2.0, w: 10.0, span: 30.0, q: 0.0, torn: 0.0 }
+    let tip = animation_title_half(short, 101.0, 1.0)
+    assert std.f32.abs(tip - 2.9375) < 0.0001
 }
 
 test "Feste dt-Schritte sind deterministisch und erzeugen BWC2-Puffer" {
@@ -133,10 +159,99 @@ test "Der Faden markiert den letzten erreichten Knoten" {
     assert s.thread_now == 0i64
 }
 
+test "Live-Scroll lässt die Knotenmarkierung dem Animationsframe" {
+    let s = animation_test_state()
+    s.anim.live = true
+    s.anim.initialized = true
+    s.anim.thread_bead = 250.0
+    s.anim.thread_bead_ready = true
+    s.thread_now = 0i64
+    let cmds = web.Cmds.new<Msg>()
+    on(mut s, .Scroll(web.ScrollEvent { top: 700.0, scroll_h: 1500.0, client_h: 800.0 }), mut cmds)
+    assert s.thread_now == 0i64
+    let _ = animation_step(mut s, 0.033)
+    assert s.thread_now == 1i64
+}
+
+test "Reduced-Motion aktualisiert die Knotenmarkierung sofort aus dem Ziel" {
+    let s = animation_test_state()
+    s.anim.live = true
+    s.scroll_y = 700.0
+    s.thread_now = 0i64
+    let cmds = web.Cmds.new<Msg>()
+    on(mut s, .Reduced(true), mut cmds)
+    assert s.thread_now == 2i64
+}
+
 test "Scroll erneuert Viewport-Messungen für Pointer und Canvas" {
     let s = animation_test_state()
     s.anim.live = true
     let cmds = web.Cmds.new<Msg>()
     on(mut s, .Scroll(web.ScrollEvent { top: 100.0, scroll_h: 1500.0, client_h: 800.0 }), mut cmds)
     assert web.Cmds.host_count(cmds) == 6u64
+}
+
+test "Titel-Tropfen hängen an Anton-Buchstabenkanten und lassen Lücke und Logo aus" {
+    let s = animation_test_state()
+    animation_prepare(mut s)
+    assert !s.anim.title_sites.is_empty()
+    let text_left = s.title_box.left - s.hero_box.left
+    let text_right = text_left + s.title_box.width
+    let gap_left = text_left + 230.0
+    let gap_right = text_left + 270.0
+    let under_b = false
+    let under_notes = false
+    let in_gap = false
+    let min_dx = 1000.0
+    let max_dx = 0.0
+    let prev_x = 0.0
+    let have_prev = false
+    for site in s.anim.title_sites {
+        assert site.x >= text_left - 0.5
+        assert site.x <= text_right + 0.5
+        assert site.x >= s.title_box.left - s.hero_box.left - 0.5
+        if site.x < text_left + 40.0 { under_b = true }
+        if site.x > text_left + 270.0 { under_notes = true }
+        if site.x > gap_left && site.x < gap_right { in_gap = true }
+        if have_prev {
+            let dx = site.x - prev_x
+            if dx < min_dx { min_dx = dx }
+            if dx > max_dx { max_dx = dx }
+        }
+        prev_x = site.x
+        have_prev = true
+        let expected_y = s.title_box.top - s.hero_box.top + 96.0
+        assert std.f32.abs(site.y - expected_y) < 3.0
+    }
+    assert under_b
+    assert under_notes
+    assert !in_gap
+    assert max_dx > min_dx * 3.0
+    assert max_dx > 20.0
+}
+
+test "Zeiger nahe dem Titel bevorzugt nahe Hangstellen" {
+    let s = animation_test_state()
+    animation_prepare(mut s)
+    assert !s.anim.title_sites.is_empty()
+    let text_left = s.title_box.left - s.hero_box.left
+    s.pointer_x = s.hero_box.left + text_left + 20.0
+    s.pointer_y = s.title_box.top + 20.0
+    for _ in 0..24u64 {
+        s.anim.title_drips = []
+        animation_title_start(mut s)
+        assert s.anim.title_drips.len() == 1u64
+        let drip = s.anim.title_drips[0u64]
+        assert std.f32.abs(drip.x - (text_left + 20.0)) < 50.0 * s.anim.title_unit
+    }
+}
+
+test "Reduced motion erzeugt keine Titel-Tropfenstellen" {
+    let s = animation_test_state()
+    s.reduced = true
+    let frame = animation_step(mut s, 0.016)
+    assert !frame.active
+    assert s.anim.title_sites.is_empty()
+    assert s.anim.title_drips.is_empty()
+    assert frame.drips.is_empty()
 }

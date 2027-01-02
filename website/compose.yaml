@@ -1,5 +1,5 @@
 # Läuft hinter dem Nginx Proxy Manager und öffnet selbst keinen Port.
-# Proxy Host: bloodnotes.cloudfiebig.de -> http://bloodnotes-web:80
+# Proxy Host: bloodnotes.app -> http://bloodnotes-web:80
 services:
   web:
     image: nginx:1.31-alpine

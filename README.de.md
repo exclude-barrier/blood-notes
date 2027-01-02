@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://bloodnotes.cloudfiebig.de/de/"><img src="docs/images/banner.de.svg" alt="Blood Notes" width="100%"></a>
+  <a href="https://bloodnotes.app/de/"><img src="docs/images/banner.de.svg" alt="Blood Notes" width="100%"></a>
 </p>
 
 <p align="center">
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <b>Deutsch</b> · <a href="https://bloodnotes.cloudfiebig.de/de/">Website</a> · <a href="#bauen-und-starten">Bauen</a> · <a href="#wie-es-weitergeht">Wie es weitergeht</a>
+  <a href="README.md">English</a> · <b>Deutsch</b> · <a href="https://bloodnotes.app/de/">Website</a> · <a href="#bauen-und-starten">Bauen</a> · <a href="#wie-es-weitergeht">Wie es weitergeht</a>
 </p>
 
 <p align="center">Eine kleine native Notizen-App, geschrieben in <a href="https://github.com/anomalyco/blood">Blood</a>.<br>Ein Programm, keine Browser-Engine, kein Konto, keine Cloud.</p>

@@ -2,6 +2,10 @@ namespace blood_notes_website.island
 
 priv fn host_key(segment: str) -> str { "${segment.len()}:${segment}" }
 
+priv fn measurement_app() -> web.App<State, Msg, Props> {
+    web.App.from("measurement-test", init, draw, on).on_mount(on_mount)
+}
+
 test "init übernimmt die deutsche Sprach-Prop" {
     let s = init(Props { german: true })
     assert s.german
@@ -73,6 +77,37 @@ test "Reduced motion behält statisches Final-HTML ohne Tippanimation" {
     assert t.state().demo_phase == 3u8
 }
 
+test "Statisches HTML enthält keine Animations-Ebenen" {
+    let initial = web.render_view<()> { v => v.mount(app()) }
+    assert !initial.contains("class=\"vein\"")
+    assert !initial.contains("class=\"drips\"")
+    assert !initial.contains("class=\"pool\"")
+
+    let t = web.TestApp.new(app(), Props {})?
+    t.send(.Reduced(false))
+    assert t.render_html().contains("class=\"vein\"")
+    t.send(.Reduced(true))
+    let reduced = t.render_html()
+    assert !reduced.contains("class=\"vein\"")
+    assert !reduced.contains("class=\"drips\"")
+    assert !reduced.contains("class=\"pool\"")
+}
+
+test "Reduced-Motion-Scroll markiert den letzten Knoten im HTML" {
+    let t = web.TestApp.new(app(), Props {})?
+    t.send(.Reduced(true))
+    t.send(.Viewport(web.Viewport { width: 800.0, height: 500.0, scroll_y: 0.0, scroll_h: 2000.0, dpr: 1.0 }))
+    t.send(.Measured("main", .Some(web.Rect { top: 0.0, width: 800.0, height: 1000.0 })))
+    t.send(.KnotsMeasured([
+        web.MeasuredRect { rect: web.Rect { top: 100.0 }, id: "start" },
+        web.MeasuredRect { rect: web.Rect { top: 300.0 }, id: "design" },
+        web.MeasuredRect { rect: web.Rect { top: 500.0 }, id: "license" },
+    ]))
+    t.send(.Scroll(web.ScrollEvent { top: 1500.0, scroll_h: 2000.0, client_h: 500.0 }))
+    assert t.state().thread_now == 2i64
+    assert t.render_html().contains("class=\"knot now\"")
+}
+
 test "bw_call routet Demo-Timer mit Browser-Subscriptions" {
     let empty: [u8; 0] = []
     let scratch: [u8; 65536u64] = [0u8; 65536u64]
@@ -123,15 +158,56 @@ test "Browser-Messungen aktualisieren Maße und sichere Defaults" {
     assert t.state().main_box.width == 0.0
 }
 
+test "Messaufträge liefern Viewport vor Knoten" {
+    let empty: [u8; 0] = []
+    let out = Vec.filled<u8>(65536u64, 0u8)
+    let h = web.host.dispatch(measurement_app(), web.internal.HOST_INIT, 0u64, 0u32, empty, mut out)
+    let open = web.WireOut.new()
+    open.str("measurement-test")
+    open.u8(0u8)
+    open.bytes(empty)
+    let _ = web.host.dispatch(measurement_app(), web.internal.HOST_OPEN, h, 1u32, open.into_vec(), mut out)
+    let n = web.host.dispatch(measurement_app(), web.internal.HOST_COMMIT, h, 1u32, empty, mut out)
+    let patch = std.text.from_utf8_lossy(out[0u64..n].to_vec())
+    let viewport = patch.find("animation-viewport") ?? std.u64.MAX
+    let knots = patch.find("animation-knots") ?? std.u64.MAX
+    assert viewport != std.u64.MAX
+    assert knots != std.u64.MAX
+    assert viewport < knots
+}
+
 test "Scroll aktualisiert das Faden-Ziel aus gemessenen Knoten" {
     let t = web.TestApp.new(app(), Props {})?
+    t.send(.Viewport(web.Viewport { width: 800.0, height: 500.0, scroll_y: 0.0, scroll_h: 2000.0, dpr: 1.0 }))
+    t.send(.Measured("main", .Some(web.Rect { top: 0.0, width: 800.0, height: 1000.0 })))
     t.send(.KnotsMeasured([
         web.MeasuredRect { rect: web.Rect { top: 100.0 }, id: "start" },
         web.MeasuredRect { rect: web.Rect { top: 300.0 }, id: "design" },
         web.MeasuredRect { rect: web.Rect { top: 500.0 }, id: "license" },
     ]))
     t.send(.Scroll(web.ScrollEvent { top: 750.0, scroll_h: 2000.0, client_h: 500.0 }))
-    assert t.state().thread_target == 300.0
+    assert std.f32.abs(t.state().thread_target - 330.0) < 0.001
+}
+
+test "Knotenmittel nutzen Main-relative Messwerte und Pseudoelement-Offsets" {
+    let t = web.TestApp.new(app(), Props {})?
+    t.send(.Viewport(web.Viewport { width: 800.0, height: 500.0, scroll_y: 0.0, scroll_h: 2000.0, dpr: 1.0 }))
+    t.send(.Measured("main", .Some(web.Rect { top: 100.0, width: 800.0, height: 1000.0 })))
+    t.send(.KnotsMeasured([
+        web.MeasuredRect { rect: web.Rect { top: 100.0 }, id: "start" },
+        web.MeasuredRect { rect: web.Rect { top: 300.0 }, id: "features" },
+    ]))
+    assert std.f32.abs(t.state().centers[0u64] - 44.0) < 0.001
+    assert std.f32.abs(t.state().centers[1u64] - 216.0) < 0.001
+
+    t.send(.Scroll(web.ScrollEvent { top: 200.0, scroll_h: 2000.0, client_h: 500.0 }))
+    t.send(.Measured("main", .Some(web.Rect { top: -100.0, width: 800.0, height: 1000.0 })))
+    t.send(.KnotsMeasured([
+        web.MeasuredRect { rect: web.Rect { top: -100.0 }, id: "start" },
+        web.MeasuredRect { rect: web.Rect { top: 100.0 }, id: "features" },
+    ]))
+    assert std.f32.abs(t.state().centers[0u64] - 44.0) < 0.001
+    assert std.f32.abs(t.state().centers[1u64] - 216.0) < 0.001
 }
 
 test "Pointer aktualisiert Position und Geschwindigkeit" {
@@ -155,8 +231,26 @@ test "Font-Ready und Canvas-Sichtbarkeit werden im Animations-State gehalten" {
     assert t.state().pool_visible
 }
 
+test "Titeltext ist in einem messbaren Span gewrappt" {
+    let html = web.render_view<()> { v => v.mount(app()) }
+    assert html.contains("<span class=\"title\">Blood Notes</span>")
+    assert html.contains("<h1>")
+    let empty: [u8; 0] = []
+    let out = Vec.filled<u8>(65536u64, 0u8)
+    let h = web.host.dispatch(measurement_app(), web.internal.HOST_INIT, 0u64, 0u32, empty, mut out)
+    let open = web.WireOut.new()
+    open.str("measurement-test")
+    open.u8(0u8)
+    open.bytes(empty)
+    let _ = web.host.dispatch(measurement_app(), web.internal.HOST_OPEN, h, 1u32, open.into_vec(), mut out)
+    let n = web.host.dispatch(measurement_app(), web.internal.HOST_COMMIT, h, 1u32, empty, mut out)
+    let patch = std.text.from_utf8_lossy(out[0u64..n].to_vec())
+    assert patch.contains("#start h1 .title")
+}
+
 test "Canvas CSS-Maße skalieren bei hohem DPR nicht mit" {
     let t = web.TestApp.new(app(), Props {})?
+    t.send(.Reduced(false))
     t.send(.Resize(web.ResizeEvent { width: 800.0, height: 600.0, dpr: 2.0 }))
     t.send(.Measured("main", .Some(web.Rect { width: 800.0, height: 1000.0 })))
     t.send(.Measured("hero", .Some(web.Rect { width: 800.0, height: 300.0 })))

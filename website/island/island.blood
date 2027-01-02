@@ -76,7 +76,10 @@ pub fn on(mut s: State, move msg: Msg, mut cmds: web.Cmds<Msg>) {
     match move msg {
         .Noop => (),
         .DemoVisible(visible) => demo_visible(mut s, visible),
-        .Reduced(reduced) => demo_reduced(mut s, reduced),
+        .Reduced(reduced) => {
+            demo_reduced(mut s, reduced)
+            request_measurements(mut cmds)
+        },
         .DemoTick => demo_tick(mut s),
         .DemoSettle => demo_settle(mut s),
         .Resize(e) => {
@@ -114,10 +117,10 @@ pub fn on_mount(mut s: State, _env: web.Env, mut cmds: web.Cmds<Msg>) {
 priv fn request_measurements(mut cmds: web.Cmds<Msg>) {
     cmds.measure("animation-main", .Select("main"))
     cmds.measure("animation-hero", .Select("#start"))
-    cmds.measure("animation-title", .Select("#start h1"))
+    cmds.measure("animation-title", .Select("#start h1 .title"))
     cmds.measure("animation-pool", .Select(".pool"))
-    cmds.measure_all("animation-knots", ".knot")
     cmds.measure_viewport("animation-viewport")
+    cmds.measure_all("animation-knots", ".knot")
 }
 
 priv fn anim_box(rect: Option<web.Rect>) -> AnimBox {
@@ -130,6 +133,7 @@ priv fn anim_box(rect: Option<web.Rect>) -> AnimBox {
 priv fn update_animation_goal(mut s: State) {
     if s.centers.is_empty() {
         s.thread_target = 0.0
+        if s.reduced || !s.motion_known { s.thread_now = -1i64 }
         return
     }
     let max = s.scroll_h - s.client_h
@@ -140,6 +144,12 @@ priv fn update_animation_goal(mut s: State) {
     let first = s.centers[0u64]
     let last = s.centers[s.centers.len() - 1u64]
     s.thread_target = first + part * (last - first)
+    if s.reduced || !s.motion_known {
+        s.thread_now = -1i64
+        for i in 0..s.centers.len() {
+            if s.centers[i] <= s.thread_target + 1.0 { s.thread_now = i.to_i64() }
+        }
+    }
 }
 
 pub fn animation_resize(mut s: State, e: web.ResizeEvent) {
@@ -192,11 +202,16 @@ pub fn animation_measured(mut s: State, key: str, rect: Option<web.Rect>) {
 pub fn animation_knots(mut s: State, rects: Vec<web.MeasuredRect>) {
     s.knot_boxes = []
     s.centers = []
-    let scroll = s.scroll_y
+    let main_top = s.main_box.top
     for item in rects {
         let box = anim_box(.Some(item.rect))
         s.knot_boxes.push(box)
-        s.centers.push(box.top + scroll)
+        let offset = if item.id == "start" {
+            std.f32.clamp(s.viewport_width * 0.055, 24.0, 52.0)
+        } else {
+            16.0
+        }
+        s.centers.push(box.top - main_top + offset)
     }
     update_animation_goal(mut s)
 }
@@ -258,9 +273,16 @@ priv fn demo_class(line: u64, raw: bool) -> str {
 }
 
 pub fn demo_reduced(mut s: State, reduced: bool) {
+    let changed = s.reduced != reduced || !s.motion_known
     s.reduced = reduced
     s.motion_known = true
+    if changed {
+        s.drips_visible = false
+        s.vein_visible = false
+        s.pool_visible = false
+    }
     if reduced {
+        if changed { update_animation_goal(mut s) }
         s.demo_started = true
         s.demo_phase = 3u8
         s.demo_line = 8u64
@@ -322,9 +344,11 @@ pub fn listen(s: State, mut sub: web.Subs<Msg>) {
     sub.measured("animation-title") { r => .Measured("title", r) }
     sub.measured("animation-pool") { r => .Measured("pool", r) }
     sub.measured_all("animation-knots") { move rects => .KnotsMeasured(rects) }
-    sub.intersect("drips-visibility", .Select(".drips")) { e => .CanvasVisible(0u8, e.visible) }
-    sub.intersect("vein-visibility", .Select(".vein")) { e => .CanvasVisible(1u8, e.visible) }
-    sub.intersect("pool-visibility", .Select(".pool canvas.blood")) { e => .CanvasVisible(2u8, e.visible) }
+    if s.motion_known && !s.reduced {
+        sub.intersect("drips-visibility", .Select(".drips")) { e => .CanvasVisible(0u8, e.visible) }
+        sub.intersect("vein-visibility", .Select(".vein")) { e => .CanvasVisible(1u8, e.visible) }
+        sub.intersect("pool-visibility", .Select(".pool canvas.blood")) { e => .CanvasVisible(2u8, e.visible) }
+    }
     if animation_active(s) {
         sub.animation_frame { e => .AnimationFrame(e) }
     }
@@ -340,6 +364,10 @@ priv fn svg_path(mut v: web.View<Msg>, fill: str, d: str) {
         v.attr("fill", fill)
         v.attr("d", d)
     }
+}
+
+priv fn knot_class(index: u64, now: i64) -> str {
+    if index.to_i64() == now { "knot now" } else { "knot" }
 }
 
 priv fn logo(mut v: web.View<Msg>) {
@@ -458,6 +486,7 @@ priv fn draw_demo(s: State, mut v: web.View<Msg>) {
 
 pub fn draw(s: State, mut v: web.View<Msg>) {
     let german = s.german
+    let animate = s.motion_known && !s.reduced
     v.div { v =>
         v.on(web.POINTER_MOVE) { e => .Some(.Pointer(e)) }
         v.link(if german { "#inhalt" } else { "#content" }, class: "skip") { v => v.text(if german { "Zum Inhalt" } else { "Skip to content" }) }
@@ -477,16 +506,22 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
         }
     }
     v.main(id: if german { "inhalt" } else { "content" }) { v =>
-        v.el("canvas", class: "vein", decorative: true) { v =>
-            v.attr("style", "width:60px;height:${s.main_box.height + 24.0}px")
+        if animate {
+            v.el("canvas", class: "vein", decorative: true) { v =>
+                v.attr("style", "width:60px;height:${s.main_box.height + 24.0}px")
+            }
         }
-        v.section(id: "start", class: "knot") { v =>
-            v.el("canvas", class: "drips", decorative: true) { v =>
-                v.attr("style", "width:${s.hero_box.width}px;height:${s.hero_box.height + 70.0}px")
+        v.section(id: "start", class: knot_class(0u64, s.thread_now)) { v =>
+            if animate {
+                v.el("canvas", class: "drips", decorative: true) { v =>
+                    v.attr("style", "width:${s.hero_box.width}px;height:${s.hero_box.height + 70.0}px")
+                }
             }
             v.h1 { v =>
                 logo(mut v)
-                v.text("Blood Notes")
+                v.span(class: "title") { v =>
+                    v.text("Blood Notes")
+                }
             }
             v.p(class: "lead") { v =>
                 v.text(if german { "Notizen für Windows und Linux. Sie liegen " } else { "Notes for Windows and Linux. They stay " })
@@ -499,7 +534,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
             }
             v.p(class: "quiet") { v => v.text(if german { "Version 0.1. Fertige Downloads gibt es noch nicht, sie sind für 0.2 geplant." } else { "Version 0.1. There are no ready-made downloads yet, they are planned for 0.2." }) }
         }
-        v.section(id: if german { "kann" } else { "features" }, class: "knot") { v =>
+        v.section(id: if german { "kann" } else { "features" }, class: knot_class(1u64, s.thread_now)) { v =>
             v.h2 { v => v.text(if german { "Was 0.1 kann" } else { "What 0.1 can do" }) }
             v.ul(class: "tasks") { v =>
                 v.li { v => v.text(if german { "Notizen mit Titel, mehrzeiligem Text und Tags" } else { "Notes with a title, multi-line text and tags" }) }
@@ -509,7 +544,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                 v.li { v => v.text(if german { "Ist die Datei beschädigt oder von außen geändert, wird sie nicht überschrieben" } else { "Never overwrites a file that is damaged or was changed by another program" }) }
             }
         }
-        v.section(id: if german { "entwurf" } else { "design" }, class: "knot") { v =>
+        v.section(id: if german { "entwurf" } else { "design" }, class: knot_class(2u64, s.thread_now)) { v =>
             v.h2 { v => v.text(if german { "Woran wir bauen: 0.2" } else { "What we are building: 0.2" }) }
             v.p { v =>
                 v.text(if german { "Markdown erscheint beim Schreiben schon fertig gesetzt. Nur der Absatz mit dem Cursor zeigt seine Zeichen. Jede Notiz wird eine normale " } else { "Markdown looks finished while you write. Only the paragraph with the cursor shows its symbols. Every note becomes a plain " })
@@ -521,7 +556,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
                 v.figcaption { v => v.text(if german { "Entwurf, noch kein Bildschirmfoto. Der rote Faden hat an jeder Überschrift einen Knoten, ein Klick springt dorthin." } else { "A design, not a screenshot yet. The red thread has a knot at every heading, and a click jumps there." }) }
             }
         }
-        v.section(id: if german { "bauen" } else { "build" }, class: "knot") { v =>
+        v.section(id: if german { "bauen" } else { "build" }, class: knot_class(3u64, s.thread_now)) { v =>
             v.h2 { v => v.text(if german { "Selbst bauen" } else { "Build it yourself" }) }
             v.p { v =>
                 v.text(if german { "Unter Windows 10 oder 11 brauchst du " } else { "On Windows 10 or 11 you need " })
@@ -536,7 +571,7 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
             }
             v.p(class: "quiet") { v => v.text(if german { "Blood ist pre-alpha und unter Windows experimentell. Unter Linux ist die App bisher nur automatisch auf Ubuntu 24.04 getestet. Halte von wichtigen Notizen eine eigene Kopie." } else { "Blood is pre-alpha and experimental on Windows. On Linux the app has only been tested automatically on Ubuntu 24.04. Keep your own copy of important notes." }) }
         }
-        v.section(id: if german { "lizenz" } else { "license" }, class: "knot") { v =>
+        v.section(id: if german { "lizenz" } else { "license" }, class: knot_class(4u64, s.thread_now)) { v =>
             v.h2 { v => v.text(if german { "Lizenz" } else { "License" }) }
             v.p { v =>
                 v.text(if german { "Blood Notes ist quelloffen unter der " } else { "Blood Notes is open source under the " })
@@ -550,9 +585,11 @@ pub fn draw(s: State, mut v: web.View<Msg>) {
             }
         }
     }
-    v.div(class: "pool") { v =>
-        v.el("canvas", class: "blood", decorative: true) { v =>
-            v.attr("style", "width:${s.pool_box.width}px;height:${s.pool_box.height}px")
+    if animate {
+        v.div(class: "pool") { v =>
+            v.el("canvas", class: "blood", decorative: true) { v =>
+                v.attr("style", "width:${s.pool_box.width}px;height:${s.pool_box.height}px")
+            }
         }
     }
     }

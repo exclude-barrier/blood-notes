@@ -5,13 +5,31 @@ pub fn draw_page(german: bool, mut v: web.View<()>) {
     v.mount(web.App.with(blood_notes_website.island.app(), props))
 }
 
+priv fn metadata_tags(german: bool, en_url: str, de_url: str) -> Vec<web.Head.Tag> {
+    let en = web.Head.Tag.link("alternate", en_url)
+    let de = web.Head.Tag.link("alternate", de_url)
+    let default = web.Head.Tag.link("alternate", en_url)
+    let tags: Vec<web.Head.Tag> = []
+    tags.push(web.Head.Tag.attr(move en, "hreflang", "en"))
+    tags.push(web.Head.Tag.attr(move de, "hreflang", "de"))
+    tags.push(web.Head.Tag.attr(move default, "hreflang", "x-default"))
+    tags.push(web.Head.Tag.meta("og:title", "Blood Notes"))
+    tags.push(web.Head.Tag.meta("og:description", if german {
+        "Eine lokale Notizen-App für Windows und Linux, geschrieben in Blood."
+    } else {
+        "A local notes app for Windows and Linux, written in Blood."
+    }))
+    tags.push(web.Head.Tag.meta("og:url", if german { de_url.clone() } else { en_url.clone() }))
+    tags
+}
+
 priv fn run_build() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     let args = std.os.args()
     let out_dir = if args.len() > 0u64 { args[0].clone() } else { "target/dist" }
     let site = web.build.Site.new(out_dir)
     site.clean = true
     site.check_html = true
-    site.origin = "https://bloodnotes.cloudfiebig.de"
+    site.origin = "https://bloodnotes.app"
     let css_url = site.add_asset("styles.css", "site/styles.css")?
     site.add_raw_file("fonts/kinky-regular.woff2", "site/fonts/kinky-regular.woff2")?
     site.add_raw_file("fonts/kinky-bold.woff2", "site/fonts/kinky-bold.woff2")?
@@ -21,6 +39,10 @@ priv fn run_build() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fai
     site.add_raw_file("favicon.svg", "public/favicon.svg")?
     site.add_island("blood_notes_website.island", "target/island.wasm")?
     let canvas_url = site.add_asset("blood-canvas2d.min.js", "site/blood-canvas2d.min.js")?
+    let en_more = metadata_tags(false, site.canonical("/"), site.canonical("/de/"))
+    en_more.push(web.Head.Tag.script(canvas_url.clone(), true))
+    let de_more = metadata_tags(true, site.canonical("/"), site.canonical("/de/"))
+    de_more.push(web.Head.Tag.script(canvas_url.clone(), true))
     let en_head = web.Head {
         title: "Blood Notes: notes for Windows and Linux, written in Blood",
         description: "A local notes app for Windows and Linux. No account, no cloud, open source under the MIT license.",
@@ -30,7 +52,7 @@ priv fn run_build() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fai
         icon: "/favicon.svg",
         theme_color: "#0a0a0a",
         preload_fonts: ["/fonts/kinky-regular.woff2"],
-        more: [web.Head.Tag.script(canvas_url.clone(), true)],
+        more: en_more,
     }
     let de_head = web.Head {
         title: "Blood Notes: Notizen für Windows und Linux, geschrieben in Blood",
@@ -41,7 +63,7 @@ priv fn run_build() -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fai
         icon: "/favicon.svg",
         theme_color: "#0a0a0a",
         preload_fonts: ["/fonts/kinky-regular.woff2"],
-        more: [web.Head.Tag.script(canvas_url.clone(), true)],
+        more: de_more,
     }
     site.add_page("/", en_head) { v => draw_page(false, mut v) }
     site.add_page("/de/", de_head) { v => draw_page(true, mut v) }
